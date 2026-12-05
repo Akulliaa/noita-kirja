@@ -4,7 +4,7 @@
   import { fog, startFog, exploredCells } from '../lib/fogStore.svelte';
   import { books, notes, glyphs, pins } from '../lib/stores';
   import { alchemy } from '../lib/alchemy.svelte';
-  import { points, rankOf, TITLES, titleLevel, activeDays, type Contrib } from '../lib/ranks';
+  import { points, rankOf, TITLES, titleLevel, activeDays, alchemyScore, alchemyGoal, type Contrib } from '../lib/ranks';
   import { secrets, secretsOf, startSecrets } from '../lib/secrets.svelte';
   import { auth } from '../lib/auth.svelte';
   import { t, i18n, type Key } from '../lib/i18n.svelte';
@@ -28,7 +28,7 @@
     return {
       notes: d.notes.length,
       books: d.books.length,
-      mixtures: d.mixtures.length,
+      mixtures: alchemyScore(alchemy.mixtures.filter((m) => m.created_by === id)),
       runes: d.runes.length,
       pins: d.pins.length,
       days: activeDays(Object.values(d).flat()),
@@ -53,6 +53,7 @@
     else auth.profile.color = c;
   }
 
+  const goal = $derived(alchemyGoal(alchemy.elements.length));
   const pct = (cells: number) => ((cells / MAP_CELLS) * 100).toLocaleString(i18n.lang, { maximumFractionDigits: 2 });
   const fmt = (s: string) => new Date(s).toLocaleDateString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
 </script>
@@ -69,7 +70,7 @@
     {@const c = contrib(p.id)}
     {@const pts = points(c)}
     {@const r = rankOf(pts)}
-    {@const stats = { ...c, explored: (cells / MAP_CELLS) * 100 }}
+    {@const stats = { ...c, explored: (cells / MAP_CELLS) * 100, alchemyGoal: goal }}
     <div class="card player" style:--c={p.color}>
       <div class="row top">
         <span class="avatar">{p.username.slice(0, 1).toUpperCase()}</span>
@@ -94,7 +95,7 @@
         <span class="ricon">{r.cur.icon}</span>
         <div class="rtext">
           <strong>{r.cur.name[i18n.lang]}</strong>
-          <span class="muted small">{t('fx.points', { n: pts })}{#if r.next} · {t('fx.nextRank', { name: r.next.name[i18n.lang], n: r.next.min - pts })}{/if}</span>
+          <span class="muted small">{t('fx.points', { n: pts })}{#if r.next} · {t('fx.nextRank', { name: r.next.name[i18n.lang], n: Math.round((r.next.min - pts) * 10) / 10 })}{/if}</span>
           <div class="rbar"><div style:width={`${Math.round(r.progress * 100)}%`}></div></div>
         </div>
       </div>
@@ -103,7 +104,7 @@
       <div class="titles">
         {#each TITLES as ti (ti.id)}
           {@const lv = titleLevel(ti, stats)}
-          {@const val = ti.stat === 'explored' ? lv.value.toLocaleString(i18n.lang, { maximumFractionDigits: 2 }) : lv.value}
+          {@const val = ti.stat === 'explored' || ti.relativeTo ? lv.value.toLocaleString(i18n.lang, { maximumFractionDigits: ti.relativeTo ? 1 : 2 }) : lv.value}
           <span class="title lv{lv.level}"
             title={(lv.cur ? lv.cur.name[i18n.lang] + ' — ' : '') + `${val} ${ti.what[i18n.lang]}` +
               (lv.next ? ' · ' + t('fx.titleNext', { name: lv.next.name[i18n.lang], n: lv.next.n }) : ' · ' + t('fx.titleMax'))}>

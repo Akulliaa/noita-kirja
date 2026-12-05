@@ -1,5 +1,5 @@
 // Player titles earned from contributions. Edit names / thresholds / weights freely.
-import type { Lang } from './types';
+import type { Lang, Mixture } from './types';
 
 export interface Contrib { notes: number; books: number; mixtures: number; runes: number; pins: number }
 
@@ -23,8 +23,33 @@ const dayOf = (iso: string) => new Date(iso).toLocaleDateString('en-CA'); // loc
 export const activeDays = (dates: string[]) => new Set(dates.map(dayOf)).size;
 
 export function points(c: Contrib): number {
-  return (Object.keys(WEIGHTS) as (keyof Contrib)[]).reduce((s, k) => s + c[k] * WEIGHTS[k], 0);
+  const p = (Object.keys(WEIGHTS) as (keyof Contrib)[]).reduce((s, k) => s + c[k] * WEIGHTS[k], 0);
+  return Math.round(p * 10) / 10;
 }
+
+// ---------------------------------------------------------------------------
+// Alchemy score: a mix that does something is worth more than one that does nothing,
+// and each extra ingredient multiplies its value.
+// ---------------------------------------------------------------------------
+export const MIX_FAIL = 0.2;     // mix with no reaction (or no result recorded yet)
+export const MIX_SUCCESS = 1;    // mix that gives something
+export const MIX_PER_EXTRA = 1.2; // ×1.2 for 3 ingredients, ×1.44 for 4…
+/** Alchemist steps, as a share of the possible score (see alchemyGoal). */
+export const ALCH_STEPS = [0.07, 0.22, 0.5];
+
+const mixSize = (n: number) => MIX_PER_EXTRA ** Math.max(0, n - 2);
+export const mixScore = (m: Mixture) => (m.result_id && !m.no_reaction ? MIX_SUCCESS : MIX_FAIL) * mixSize(m.ingredients.length);
+export const alchemyScore = (mixes: Mixture[]) => Math.round(mixes.reduce((s, m) => s + mixScore(m), 0) * 10) / 10;
+
+const choose = (n: number, k: number) => { let r = 1; for (let i = 0; i < k; i++) r = (r * (n - i)) / (i + 1); return n < k ? 0 : r; };
+/**
+ * Possible score: every 2-element combination of the elements found so far
+ * (3+ element mixes still score, they just aren't part of the target),
+ * counted at the "does nothing" value (nobody knows how many really react).
+ * Grows each time a new element is added.
+ */
+export const alchemyGoal = (elements: number) =>
+  Math.max(1, Math.round(choose(elements, 2) * MIX_FAIL));
 
 /** Current rank, next rank (if any) and progress 0..1 towards it. */
 export function rankOf(pts: number) {
@@ -42,6 +67,7 @@ export interface Stats extends Contrib {
   explored: number;  // % of the whole map
   days: number;      // distinct days with at least one contribution (can't be rushed)
   confirmed: number; // own notes an admin marked confirmed / done (needs someone else's approval)
+  alchemyGoal: number; // possible alchemy score with the elements known so far
 }
 
 export interface Title {
@@ -50,13 +76,15 @@ export interface Title {
   icon: string;
   what: Record<Lang, string>; // what is counted, e.g. "mixtures recorded"
   tiers: { n: number; name: Record<Lang, string> }[];
+  /** when set, tier n is a share of this stat (e.g. 0.1 = 10 % of the alchemy goal) */
+  relativeTo?: keyof Stats;
 }
 
 export const TITLES: Title[] = [
-  { id: 'alchemist', stat: 'mixtures', icon: '⚗️', what: { fr: 'mélanges enregistrés', en: 'mixtures recorded' }, tiers: [
-    { n: 10, name: { fr: 'Apprenti alchimiste', en: 'Apprentice alchemist' } },
-    { n: 50, name: { fr: 'Alchimiste', en: 'Alchemist' } },
-    { n: 150, name: { fr: 'Grand alchimiste', en: 'Grand alchemist' } } ] },
+  { id: 'alchemist', stat: 'mixtures', icon: '⚗️', what: { fr: 'points d\'alchimie', en: 'alchemy points' }, relativeTo: 'alchemyGoal', tiers: [
+    { n: ALCH_STEPS[0], name: { fr: 'Apprenti alchimiste', en: 'Apprentice alchemist' } },
+    { n: ALCH_STEPS[1], name: { fr: 'Alchimiste', en: 'Alchemist' } },
+    { n: ALCH_STEPS[2], name: { fr: 'Grand alchimiste', en: 'Grand alchemist' } } ] },
   { id: 'explorer', stat: 'explored', icon: '🧭', what: { fr: '% de la carte explorée', en: '% of the map explored' }, tiers: [
     { n: 0.5, name: { fr: 'Éclaireur', en: 'Scout' } },
     { n: 2, name: { fr: 'Explorateur', en: 'Explorer' } },
@@ -90,7 +118,9 @@ export const TITLES: Title[] = [
 /** Level reached (0 = locked, 1..3), the current and next tier, and the counted value. */
 export function titleLevel(title: Title, s: Stats) {
   const value = s[title.stat];
+  const k = title.relativeTo ? s[title.relativeTo] : 1;
+  const tiers = title.tiers.map((t) => ({ ...t, n: title.relativeTo ? Math.max(1, Math.round(t.n * k)) : t.n }));
   let level = 0;
-  while (level < title.tiers.length && value >= title.tiers[level].n) level++;
-  return { level, value, cur: level ? title.tiers[level - 1] : null, next: title.tiers[level] ?? null };
+  while (level < tiers.length && value >= tiers[level].n) level++;
+  return { level, value, cur: level ? tiers[level - 1] : null, next: tiers[level] ?? null };
 }
