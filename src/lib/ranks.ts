@@ -35,21 +35,27 @@ export const MIX_FAIL = 0.2;     // mix with no reaction (or no result recorded 
 export const MIX_SUCCESS = 1;    // mix that gives something
 export const MIX_PER_EXTRA = 1.2; // ×1.2 for 3 ingredients, ×1.44 for 4…
 /** Alchemist steps, as a share of the possible score (see alchemyGoal). */
-export const ALCH_STEPS = [0.07, 0.22, 0.5];
+export const ALCH_STEPS = [0.1, 0.4, 1];
 
 const mixSize = (n: number) => MIX_PER_EXTRA ** Math.max(0, n - 2);
 export const mixScore = (m: Mixture) => (m.result_id && !m.no_reaction ? MIX_SUCCESS : MIX_FAIL) * mixSize(m.ingredients.length);
 export const alchemyScore = (mixes: Mixture[]) => Math.round(mixes.reduce((s, m) => s + mixScore(m), 0) * 10) / 10;
 
-const choose = (n: number, k: number) => { let r = 1; for (let i = 0; i < k; i++) r = (r * (n - i)) / (i + 1); return n < k ? 0 : r; };
 /**
- * Possible score: every 2-element combination of the elements found so far
- * (3+ element mixes still score, they just aren't part of the target),
- * counted at the "does nothing" value (nobody knows how many really react).
- * Grows each time a new element is added.
+ * Reacting 2-element mixes per known element. Measured from the game's material data
+ * (Noita 1.0 reaction table, ~250 reactions) against the 106 elements discovered on 2026-12-05:
+ * ~496 of the 4095 possible pairs react → ~5.5 per element (only ~12 % of pairs do something).
+ * Rounded up to 6 for the reactions added by the Epilogue 2 update, missing from that table.
  */
-export const alchemyGoal = (elements: number) =>
-  Math.max(1, Math.round(choose(elements, 2) * MIX_FAIL));
+export const ALCH_PER_ELEMENT = 6;
+/**
+ * Target score = one player's fair share of everything that can be found.
+ * Each combination can only be recorded once, so the whole pool (≈ elements × ALCH_PER_ELEMENT
+ * reacting mixes) is split between the members: with 5 players, the top title means you
+ * found as much as a fifth of all the existing reactions among the known elements.
+ */
+export const alchemyGoal = (elements: number, players: number) =>
+  Math.max(1, Math.round((elements * ALCH_PER_ELEMENT) / Math.max(1, players)));
 
 /** Current rank, next rank (if any) and progress 0..1 towards it. */
 export function rankOf(pts: number) {

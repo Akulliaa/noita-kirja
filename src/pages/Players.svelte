@@ -53,7 +53,7 @@
     else auth.profile.color = c;
   }
 
-  const goal = $derived(alchemyGoal(alchemy.elements.length));
+  const goal = $derived(alchemyGoal(alchemy.elements.length, members.length));
   const pct = (cells: number) => ((cells / MAP_CELLS) * 100).toLocaleString(i18n.lang, { maximumFractionDigits: 2 });
   const fmt = (s: string) => new Date(s).toLocaleDateString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
 </script>
