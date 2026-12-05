@@ -17,23 +17,7 @@ export const RANKS: { min: number; icon: string; name: Record<Lang, string> }[] 
   { min: 320, icon: '✨', name: { fr: 'Archimage', en: 'Archmage' } },
 ];
 
-/**
- * Anti-farming: per kind, only this many contributions count per day (by creation date).
- * Recording 200 junk mixtures in one evening counts as 10; deleting and re-adding
- * does nothing either, since only what still exists is counted.
- */
-export const DAILY_CAP: Contrib = { notes: 5, books: 5, mixtures: 10, runes: 5, pins: 10 };
-
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString('en-CA'); // local YYYY-MM-DD
-
-/** Number of dates counted when at most `cap` per calendar day are kept. */
-export function cappedCount(dates: string[], cap: number): number {
-  const per = new Map<string, number>();
-  for (const d of dates) { const k = dayOf(d); per.set(k, (per.get(k) ?? 0) + 1); }
-  let n = 0;
-  for (const c of per.values()) n += Math.min(c, cap);
-  return n;
-}
 
 /** Distinct calendar days among these dates. */
 export const activeDays = (dates: string[]) => new Set(dates.map(dayOf)).size;
@@ -65,12 +49,11 @@ export interface Title {
   stat: keyof Stats;
   icon: string;
   what: Record<Lang, string>; // what is counted, e.g. "mixtures recorded"
-  capped?: boolean;            // subject to DAILY_CAP
   tiers: { n: number; name: Record<Lang, string> }[];
 }
 
 export const TITLES: Title[] = [
-  { id: 'alchemist', stat: 'mixtures', icon: '⚗️', what: { fr: 'mélanges enregistrés', en: 'mixtures recorded' }, capped: true, tiers: [
+  { id: 'alchemist', stat: 'mixtures', icon: '⚗️', what: { fr: 'mélanges enregistrés', en: 'mixtures recorded' }, tiers: [
     { n: 10, name: { fr: 'Apprenti alchimiste', en: 'Apprentice alchemist' } },
     { n: 50, name: { fr: 'Alchimiste', en: 'Alchemist' } },
     { n: 150, name: { fr: 'Grand alchimiste', en: 'Grand alchemist' } } ] },
@@ -78,19 +61,19 @@ export const TITLES: Title[] = [
     { n: 0.5, name: { fr: 'Éclaireur', en: 'Scout' } },
     { n: 2, name: { fr: 'Explorateur', en: 'Explorer' } },
     { n: 5, name: { fr: 'Grand explorateur', en: 'Pathfinder' } } ] },
-  { id: 'librarian', stat: 'books', icon: '📚', what: { fr: 'livres trouvés', en: 'books found' }, capped: true, tiers: [
+  { id: 'librarian', stat: 'books', icon: '📚', what: { fr: 'livres trouvés', en: 'books found' }, tiers: [
     { n: 1, name: { fr: 'Lecteur', en: 'Reader' } },
     { n: 5, name: { fr: 'Bibliothécaire', en: 'Librarian' } },
     { n: 15, name: { fr: 'Gardien des livres', en: 'Keeper of books' } } ] },
-  { id: 'scribe', stat: 'notes', icon: '🪶', what: { fr: 'notes écrites', en: 'notes written' }, capped: true, tiers: [
+  { id: 'scribe', stat: 'notes', icon: '🪶', what: { fr: 'notes écrites', en: 'notes written' }, tiers: [
     { n: 3, name: { fr: 'Scribe', en: 'Scribe' } },
     { n: 10, name: { fr: 'Chroniqueur', en: 'Chronicler' } },
     { n: 30, name: { fr: 'Historien', en: 'Loremaster' } } ] },
-  { id: 'runes', stat: 'runes', icon: '🔣', what: { fr: 'textes runiques ajoutés', en: 'runic texts added' }, capped: true, tiers: [
+  { id: 'runes', stat: 'runes', icon: '🔣', what: { fr: 'textes runiques ajoutés', en: 'runic texts added' }, tiers: [
     { n: 1, name: { fr: 'Déchiffreur', en: 'Decipherer' } },
     { n: 5, name: { fr: 'Runologue', en: 'Runologist' } },
     { n: 15, name: { fr: 'Maître des runes', en: 'Rune master' } } ] },
-  { id: 'cartographer', stat: 'pins', icon: '📍', what: { fr: 'repères posés', en: 'pins placed' }, capped: true, tiers: [
+  { id: 'cartographer', stat: 'pins', icon: '📍', what: { fr: 'repères posés', en: 'pins placed' }, tiers: [
     { n: 5, name: { fr: 'Arpenteur', en: 'Surveyor' } },
     { n: 20, name: { fr: 'Cartographe', en: 'Cartographer' } },
     { n: 50, name: { fr: 'Maître cartographe', en: 'Master cartographer' } } ] },

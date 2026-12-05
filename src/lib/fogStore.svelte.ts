@@ -2,6 +2,7 @@
 import { supabase } from './supabase';
 import { liveChannel } from './realtime';
 import { fromHex, CHUNK, type FogGrid } from './fog';
+import { countInMap } from './mapMask';
 
 export const fog = $state<{ loaded: boolean; version: number; error: string }>({ loaded: false, version: 0, error: '' });
 export const grids = new Map<string, FogGrid>(); // playerId -> grid (not reactive: watch fog.version)
@@ -110,13 +111,10 @@ export function unionOf(players: string[]): FogGrid {
   return out;
 }
 
-/** Number of explored cells of a player. */
+/** Number of explored cells of a player, counting only the real map (see mapMask). */
 export function exploredCells(player: string): number {
   const g = grids.get(player);
-  if (!g) return 0;
-  let n = 0;
-  for (const m of g.values()) for (const b of m) { let x = b; while (x) { n += x & 1; x >>= 1; } }
-  return n;
+  return g ? countInMap(g) : 0;
 }
 
 /** Bounding box (world px) of a grid, or null when empty. */

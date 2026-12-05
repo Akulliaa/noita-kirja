@@ -7,6 +7,7 @@
   import { excerpt } from '../../lib/markdown';
   import MapLink from '../../components/MapLink.svelte';
   import { lt } from '../../lib/loc';
+  import { buildSeries, seriesOf } from '../../lib/series';
 
   let search = $state('');
   let tag = $state('');
@@ -20,6 +21,7 @@
       (located === 'all' || (located === 'yes') === (b.loc_x !== null)) &&
       (!q || [b.title, b.content, b.loc_label ?? '', b.title_tr ?? '', b.content_tr ?? '', b.loc_label_tr ?? '', b.tags.join(' ')].join(' ').toLowerCase().includes(q)));
   });
+  const allSeries = $derived(buildSeries(books.state.items));
   const fmt = (s: string) => new Date(s).toLocaleDateString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
 </script>
 
@@ -50,11 +52,12 @@
 {:else}
   <div class="shelf">
     {#each list as b (b.id)}
+      {@const ser = seriesOf(b, allSeries)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="book" onclick={() => go(`/library/${b.id}`)}>
         <div class="spine"></div>
         <div class="body">
-          <h3>{lt(b, 'title')}</h3>
+          <h3>{lt(b, 'title')}{#if ser}<span class="volbadge" title={t('lib.volume', { n: ser.volume })}>📖 {ser.volume}/{ser.series.pages.length}</span>{/if}</h3>
           <p class="ex">{excerpt(lt(b, 'content'), 150) || '…'}</p>
           <div class="row foot">
             <MapLink x={b.loc_x} y={b.loc_y} label={lt(b, 'loc_label')} book={b.id} />
@@ -82,6 +85,7 @@
   .spine { width: 14px; background: linear-gradient(90deg, #5a2e1a, #8a4a2a 60%, #5a2e1a); border-right: 2px solid var(--gold-dim); }
   .body { padding: 0.9rem 1rem; flex: 1; display: flex; flex-direction: column; gap: 0.4rem; }
   .body h3 { margin: 0; color: var(--ink); }
+  .volbadge { margin-left: 0.5rem; font-size: 0.75rem; font-weight: normal; color: var(--ink-soft); white-space: nowrap; }
   .ex { margin: 0; color: var(--ink-soft); font-size: 0.93rem; flex: 1; font-style: italic; }
   .foot { gap: 0.35rem; }
   .tag { font-size: 0.8rem; color: #2f5a7a; }

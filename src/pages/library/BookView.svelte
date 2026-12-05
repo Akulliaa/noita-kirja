@@ -10,6 +10,7 @@
   import { lt, untranslated } from '../../lib/loc';
   import { onMount } from 'svelte';
   import { sfx } from '../../lib/sound.svelte';
+  import { buildSeries, seriesOf } from '../../lib/series';
   let showOriginal = $state(false);
   const f = (field: string) => (book ? (showOriginal ? (book as any)[field] ?? '' : lt(book, field)) : '');
 
@@ -24,6 +25,24 @@
 
   onMount(() => sfx('page'));
 
+  // Multi-volume series: volumes bound together, missing ones are black pages.
+  const series = $derived(book ? seriesOf(book, buildSeries(books.state.items)) : null);
+  let blank = $state<number | null>(null); // missing volume currently shown
+  const vol = $derived(blank ?? series?.volume ?? 0);
+  function openVolume(n: number) {
+    if (!series || n < 1 || n > series.series.pages.length || n === vol) return;
+    const page = series.series.pages[n - 1];
+    sfx('page');
+    if (!page) blank = n;
+    else if (page.id === id) blank = null;
+    else go(`/library/${page.id}`);
+  }
+  function onKey(e: KeyboardEvent) {
+    if (!series || (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (e.key === 'ArrowLeft') openVolume(vol - 1);
+    else if (e.key === 'ArrowRight') openVolume(vol + 1);
+  }
+
   async function remove() {
     if (!book || !confirm(t('notes.deleteConfirm', { title: book.title }))) return;
     const { error } = await supabase.from('books').delete().eq('id', id);
@@ -33,6 +52,7 @@
   const fmt = (s: string) => new Date(s).toLocaleDateString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
 </script>
 
+<svelte:window onkeydown={onKey} />
 <a class="back" href="#/library">← {t('nav.library')}</a>
 
 {#if !books.state.loaded}
@@ -40,6 +60,27 @@
 {:else if !book}
   <div class="card muted">{t('notes.notFound')}</div>
 {:else}
+  {#if series}
+    {@const pages = series.series.pages}
+    <nav class="volumes">
+      <button class="turn" disabled={vol <= 1} onclick={() => openVolume(vol - 1)} title={t('lib.prevVol')}>◀</button>
+      <div class="ribbon">
+        {#each pages as p, i}
+          <button class="vol" class:cur={i + 1 === vol} class:missing={!p} onclick={() => openVolume(i + 1)}
+            title={p ? lt(p, 'title') : t('lib.missingVol', { n: i + 1 })}>{i + 1}</button>
+        {/each}
+      </div>
+      <button class="turn" disabled={vol >= pages.length} onclick={() => openVolume(vol + 1)} title={t('lib.nextVol')}>▶</button>
+    </nav>
+  {/if}
+  {#if blank !== null}
+    {#key blank}
+      <div class="blankpage">
+        <span class="bvol">{t('lib.volume', { n: blank })}</span>
+        <p>{t('lib.missingVol', { n: blank })}</p>
+      </div>
+    {/key}
+  {:else}
   <div class="book" class:spread={pictures.length > 0}>
   <article class="parchment page left">
     <h1>{f('title')}</h1>
@@ -72,6 +113,7 @@
     </aside>
   {/if}
   </div>
+  {/if}
 {/if}
 
 <style>
@@ -101,6 +143,19 @@
     .book.spread { grid-template-columns: 1fr; gap: 1rem; }
     .book.spread .right { animation: none; }
   }
+  .volumes { display: flex; align-items: center; justify-content: center; gap: 0.5rem; margin: 0 auto 1rem; max-width: 1280px; }
+  .ribbon { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3rem; }
+  .vol { min-width: 2.1rem; padding: 0.2rem 0.45rem; font-size: 0.85rem; background: var(--parchment-2, #d9c49a); color: var(--ink); border: 1px solid var(--gold-dim); }
+  .vol.missing { background: #111; color: #666; border-color: #333; }
+  .vol.cur { outline: 2px solid var(--gold-bright); transform: translateY(-2px); font-weight: bold; }
+  .turn { font-size: 1.1rem; padding: 0.3rem 0.8rem; }
+  .blankpage {
+    max-width: 900px; min-height: 60vh; margin: 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at center, #141210, #050403 75%); border: 1px solid #2a2218; box-shadow: var(--shadow), inset 0 0 60px #000;
+    color: #5d5345; text-align: center; transform-origin: left center; animation: turn 0.6s cubic-bezier(0.3, 0.6, 0.3, 1) both;
+  }
+  .bvol { font-size: 1.6rem; letter-spacing: 0.2em; text-transform: uppercase; color: #6e604c; }
+  .blankpage p { font-style: italic; }
   .page h1 { color: var(--ink); text-align: center; }
   .meta { gap: 0.45rem; }
   .tag { font-size: 0.85rem; color: #2f5a7a; }

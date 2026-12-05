@@ -4,18 +4,18 @@
   import { fog, startFog, exploredCells } from '../lib/fogStore.svelte';
   import { books, notes, glyphs, pins } from '../lib/stores';
   import { alchemy } from '../lib/alchemy.svelte';
-  import { points, rankOf, TITLES, titleLevel, DAILY_CAP, cappedCount, activeDays, type Contrib } from '../lib/ranks';
+  import { points, rankOf, TITLES, titleLevel, activeDays, type Contrib } from '../lib/ranks';
   import { secrets, secretsOf, startSecrets } from '../lib/secrets.svelte';
   import { auth } from '../lib/auth.svelte';
   import { t, i18n, type Key } from '../lib/i18n.svelte';
-  import { CELL } from '../lib/fog';
+  import { MAP_CELLS } from '../lib/mapMask';
   import { positions, startPositions, ageSeconds } from '../lib/positions.svelte';
   startPositions();
 
   startFog(); books.start(); notes.start(); glyphs.start(); pins.start(); startSecrets();
 
   type Dated = { created_by: string | null; created_at: string };
-  /** Contributions of a player (daily-capped, see DAILY_CAP) + days active + confirmed notes. */
+  /** Contributions of a player  + days active + confirmed notes. */
   function contrib(id: string): Contrib & { days: number; confirmed: number } {
     const dates = (arr: Dated[]) => arr.filter((x) => x.created_by === id).map((x) => x.created_at);
     const d = {
@@ -26,18 +26,16 @@
       pins: dates(pins.state.items),
     };
     return {
-      notes: cappedCount(d.notes, DAILY_CAP.notes),
-      books: cappedCount(d.books, DAILY_CAP.books),
-      mixtures: cappedCount(d.mixtures, DAILY_CAP.mixtures),
-      runes: cappedCount(d.runes, DAILY_CAP.runes),
-      pins: cappedCount(d.pins, DAILY_CAP.pins),
+      notes: d.notes.length,
+      books: d.books.length,
+      mixtures: d.mixtures.length,
+      runes: d.runes.length,
+      pins: d.pins.length,
       days: activeDays(Object.values(d).flat()),
       confirmed: notes.state.items.filter((n) => n.created_by === id && (n.status === 'confirmed' || n.status === 'done')).length,
     };
   }
 
-  // Area covered by the noitamap tiles (3 parts), in cells
-  const MAP_CELLS = ((36352 + 36352 + 35840 - 1024) * 73728) / (CELL * CELL);
 
   const members = $derived(people.state.items.filter((p) => p.role !== 'pending'));
   const rows = $derived.by(() => {
@@ -108,7 +106,6 @@
           {@const val = ti.stat === 'explored' ? lv.value.toLocaleString(i18n.lang, { maximumFractionDigits: 2 }) : lv.value}
           <span class="title lv{lv.level}"
             title={(lv.cur ? lv.cur.name[i18n.lang] + ' — ' : '') + `${val} ${ti.what[i18n.lang]}` +
-              (ti.capped ? ` (${t('fx.capped', { n: DAILY_CAP[ti.stat as keyof Contrib] })})` : '') +
               (lv.next ? ' · ' + t('fx.titleNext', { name: lv.next.name[i18n.lang], n: lv.next.n }) : ' · ' + t('fx.titleMax'))}>
             <span class="ticon">{lv.level ? ti.icon : '🔒'}</span>
             <span class="tname">{lv.cur ? lv.cur.name[i18n.lang] : ti.tiers[0].name[i18n.lang]}</span>
