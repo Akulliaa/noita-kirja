@@ -1,7 +1,8 @@
 <script lang="ts">
-  // The weekly recap as a short film: the site darkens, letterbox bars slide in, and each
-  // award gets its own scene (icon, title, winner, count-up, runners-up), then "your week",
-  // then a hall of fame with a tab for all-time leaders.
+  // The weekly (or monthly) recap as a short film: the site darkens, letterbox bars slide in,
+  // and each award gets its own scene (icon, title, winner, count-up, runners-up), then
+  // "player of the month" (monthly film), "your week / month", then a hall of fame with a tab
+  // for all-time leaders.
   // Click / → next, ← back, Space pause, Esc close, click the progress bar to jump.
   // Pauses by itself while the tab is hidden.
   import { onMount, untrack } from 'svelte';
@@ -10,10 +11,11 @@
   import { people, personName, personColor } from '../lib/live.svelte';
   import { books } from '../lib/stores';
   import { reads } from '../lib/reads.svelte';
-  import { weekStart, loadWeek, duration, type WeekData } from '../lib/playStats.svelte';
+  import { alchemy } from '../lib/alchemy.svelte';
+  import { periodStart, loadWeek, duration, type WeekData } from '../lib/playStats.svelte';
   import {
     cinema, closeRecap, hasActivity, playerWeeks, zeroWeeks, ranking, awardsOf, duos, deltaOf, totalsOf, ordinal,
-    fmtStat, counted, loadAll, firstDate, AWARDS, ALL_FROM, allTo, DUO_COLOR, NEMESIS_COLOR,
+    fmtStat, counted, tp, loadAll, firstDate, trophiesOf, mvpOf, AWARDS, ALL_FROM, allTo, DUO_COLOR, NEMESIS_COLOR, MVP_COLOR,
     type Award, type Entry, type Duo, type Delta, type PlayerWeek, type Stat,
   } from '../lib/weekly.svelte';
   import { sfx } from '../lib/sound.svelte';
@@ -28,12 +30,14 @@
     | { kind: 'empty' };
 
   /** How long each kind of scene stays (ms); 0 = until the viewer moves on. */
-  const DUR: Record<Slide['kind'], number> = { intro: 5500, award: 6500, duo: 6500, nemesis: 7000, you: 10000, final: 0, empty: 0 };
+  const DUR: Record<Slide['kind'], number> = { intro: 5500, award: 6500, duo: 6500, nemesis: 7000, mvp: 7500, you: 10000, final: 0, empty: 0 };
 
+  const unit = cinema.unit;                     // 'week' or 'month' (fixed while the film is open)
   let offset = $state(0);
   let data = $state<WeekData | null>(null);
-  let prevData = $state<WeekData | null>(null); // the week before (comparisons)
-  let all = $state<WeekData | null>(null);      // since the beginning (all-time tab)
+  let prevData = $state<WeekData | null>(null); // the period before (comparisons)
+  let all = $state<WeekData | null>(null);      // since the beginning (all-time tab, player of the month)
+  let allDone = $state(false);                  // all-time load finished (or failed)
   let failed = $state(false);
   let rows = $state<PlayerWeek[]>([]);
   let prevRows = $state<PlayerWeek[] | null>(null);
@@ -45,8 +49,8 @@
   let quiet = $state(false);                    // nobody played: everyone shown at zero
   let root: HTMLDivElement;
 
-  const from = $derived(weekStart(offset));
-  const to = $derived(weekStart(offset + 1));
+  const from = $derived(periodStart(unit, offset));
+  const to = $derived(periodStart(unit, offset + 1));
   const slide = $derived(slides[index] as Slide | undefined);
   const last = $derived(index >= slides.length - 1);
   const accent = $derived(
@@ -54,16 +58,22 @@
       : slide.kind === 'award' ? slide.award.color
       : slide.kind === 'duo' ? DUO_COLOR
       : slide.kind === 'nemesis' ? NEMESIS_COLOR
+      : slide.kind === 'mvp' ? MVP_COLOR
       : slide.kind === 'you' ? personColor(slide.id) : '#ffd97a');
 
   const lang = () => (i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
   const day = (d: Date) => d.toLocaleDateString(lang(), { day: 'numeric', month: 'long' });
-  const range = $derived(`${day(from)} – ${day(new Date(to.getTime() - 12 * 3600e3))}`);
-  const weekLabel = $derived(offset === 0 ? t('recap.thisWeek') : offset === -1 ? t('recap.lastWeek') : '');
+  const range = $derived(unit === 'month'
+    ? from.toLocaleDateString(lang(), { month: 'long', year: 'numeric' })
+    : `${day(from)} – ${day(new Date(to.getTime() - 12 * 3600e3))}`);
+  const weekLabel = $derived(
+    offset === 0 ? tp('recap.thisWeek', unit) : offset === -1 ? tp('recap.lastWeek', unit) : '');
 
   const total = $derived(totalsOf(rows));
   const prevTotal = $derived(prevRows ? totalsOf(prevRows) : null);
-  const weekEntries = $derived(slides.filter((s): s is Entry => s.kind === 'award' || s.kind === 'duo' || s.kind === 'nemesis'));
+  const weekEntries = $derived(slides.filter((s): s is Entry =>
+    s.kind === 'award' || s.kind === 'duo' || s.kind === 'nemesis' || s.kind === 'mvp')
+    .sort((a, b) => Number(b.kind === 'mvp') - Number(a.kind === 'mvp'))); // player of the month first
 
   // all time (loaded in the background; the tab stays off until it's there)
   const allRows = $derived(all ? playerWeeks(all, ALL_FROM, allTo()) : []);
@@ -73,11 +83,11 @@
     return f ? t('cine.since', { date: f.toLocaleDateString(lang(), { day: 'numeric', month: 'long', year: 'numeric' }) }) : '';
   });
 
-  const CHIP_STATS = ['played', 'kills', 'gold', 'deaths', 'found', 'read'] as const;
+  const CHIP_STATS = ['played', 'kills', 'gold', 'deaths', 'found', 'read', 'mixtures'] as const;
   const chipsOf = (tot: Record<Stat, number>, before: Record<Stat, number> | null) =>
     CHIP_STATS.filter((s) => tot[s] > 0).map((s) => ({
       text: `${AWARDS.find((a) => a.id === s)!.icon} ${fmtStat(s, tot[s])}`,
-      delta: before ? deltaOf(s, tot[s], before[s]) : null,
+      delta: before ? deltaOf(s, tot[s], before[s], unit) : null,
     }));
   const hallChips = $derived(hallMode === 'week' ? chipsOf(total, prevTotal) : chipsOf(totalsOf(allRows), null));
 
@@ -97,6 +107,12 @@
     const entries = awardsOf(list, d, quiet);
     const out: Slide[] = [{ kind: 'intro' }, ...entries];
 
+    // monthly film: player of the month (most weekly trophies won during the month)
+    if (unit === 'month' && all && !quiet) {
+      const mvp = mvpOf(trophiesOf(all), from, to);
+      if (mvp) out.push(mvp);
+    }
+
     // the viewer's own week (when they played, or everything at zero in a quiet week)
     const me = auth.profile?.id;
     const mine = list.find((r) => r.id === me);
@@ -107,11 +123,11 @@
         const x = r.find((y) => y.id === me);
         return {
           award: a, v: mine[a.id], rank: x?.rank ?? 0, of: r.length, win: x?.rank === 1,
-          delta: deltaOf(a.id, mine[a.id], before ? (old?.[a.id] ?? 0) : undefined),
+          delta: deltaOf(a.id, mine[a.id], before ? (old?.[a.id] ?? 0) : undefined, unit),
         };
       });
       const partner = duos(d, list).find((p) => p.a === me || p.b === me) ?? null;
-      const wins = quiet ? 0 : entries.filter((e) => (e.kind === 'award' && e.winners.some((w) => w.id === me))
+      const wins = quiet ? 0 : out.filter((e) => ((e.kind === 'award' || e.kind === 'mvp') && e.winners.some((w) => w.id === me))
         || (e.kind === 'duo' && (e.duo.a === me || e.duo.b === me))).length;
       out.push({ kind: 'you', id: me, items, partner, wins });
     }
@@ -141,6 +157,7 @@
     cues = [];
     const k = slides[i].kind;
     if (k === 'award' || k === 'duo' || k === 'nemesis') { sfx('whoosh'); cues.push(setTimeout(() => sfx('stamp'), 1050)); }
+    else if (k === 'mvp') { sfx('whoosh'); cues.push(setTimeout(() => sfx('fanfare'), 1000)); }
     else if (k === 'you') sfx('whoosh');
     else if (k === 'final') sfx('fanfare');
     else if (k === 'intro') sfx('chime');
@@ -161,14 +178,16 @@
     setTimeout(closeRecap, 380);
   }
 
-  // Build the scenes once the week and the members / books are loaded.
+  // Build the scenes once the period and the members / books / mixtures are loaded
+  // (the monthly film also waits for the all-time data, for the player of the month).
   $effect(() => {
-    if (slides.length || !data || !people.state.loaded || !books.state.loaded || !reads.loaded) return;
+    if (slides.length || !data || !people.state.loaded || !books.state.loaded || !reads.loaded || !alchemy.loaded) return;
+    if (unit === 'month' && !allDone) return;
     untrack(() => {
       const list = playerWeeks(data!, from, to);
       quiet = !list.length;
       rows = quiet ? zeroWeeks() : list;
-      prevRows = prevData ? playerWeeks(prevData, weekStart(offset - 1), from) : null;
+      prevRows = prevData ? playerWeeks(prevData, periodStart(unit, offset - 1), from) : null;
       slides = build(rows, data!, prevRows, quiet);
       show(0);
     });
@@ -194,20 +213,24 @@
     let alive = true;
     (async () => {
       try {
+        const at = (o: number) => periodStart(unit, o);
         let off = cinema.offset ?? 0;
-        let d = await loadWeek(weekStart(off), weekStart(off + 1));
+        let d = await loadWeek(at(off), at(off + 1));
         if (cinema.offset == null && !hasActivity(d)) {
-          // nothing yet this week (e.g. on Monday morning): show last week instead
-          const before = await loadWeek(weekStart(-1), weekStart(0));
+          // nothing yet in this period (e.g. on Monday morning): show the previous one instead
+          const before = await loadWeek(at(-1), at(0));
           if (hasActivity(before)) { off = -1; d = before; }
         }
-        const p = await loadWeek(weekStart(off - 1), weekStart(off)).catch(() => null);
+        const p = await loadWeek(at(off - 1), at(off)).catch(() => null);
         if (alive) { offset = off; prevData = p; data = d; }
       } catch {
         if (alive) failed = true;
       }
     })();
-    loadAll().then((a) => { if (alive) all = a; }).catch(() => {});
+    loadAll()
+      .then((a) => { if (alive) all = a; })
+      .catch(() => {})
+      .finally(() => { if (alive) allDone = true; });
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const focused = document.activeElement as HTMLElement | null;
@@ -244,6 +267,15 @@
           <span class="ft">{t('cine.cat.duo')}</span>
           <strong><span style:color={personColor(e.duo.a)}>{personName(e.duo.a)}</span>{' & '}<span style:color={personColor(e.duo.b)}>{personName(e.duo.b)}</span></strong>
           <em>{duoValue(e.duo.v)}</em>
+        </div>
+      {:else if e.kind === 'mvp'}
+        <div class="fcard mvp" style:--a={MVP_COLOR} style:--d="{400 + i * 70}ms">
+          <span class="ficon">👑</span>
+          <span class="ft">{t('cine.cat.mvp')}</span>
+          <strong>
+            {#each e.winners as w, j (w.id)}{#if j}{' & '}{/if}<span style:color={personColor(w.id)}>{personName(w.id)}</span>{/each}
+          </strong>
+          <em>{counted('cine.v.mvp', e.winners[0].v)}</em>
         </div>
       {:else}
         <div class="fcard" style:--a={NEMESIS_COLOR} style:--d="{400 + i * 70}ms">
@@ -290,9 +322,9 @@
 
           {#if slide.kind === 'intro'}
             <p class="kicker">✦ {t('cine.presents')} ✦</p>
-            <h1 class="big">{t('cine.intro')}</h1>
+            <h1 class="big">{tp('cine.intro', unit)}</h1>
             <p class="range">{#if weekLabel}{weekLabel} · {/if}{range}</p>
-            <p class="sub">{quiet ? t('cine.quiet') : t('cine.introLine', { n: rows.length, s: rows.length > 1 ? 's' : '', time: duration(total.played) })}</p>
+            <p class="sub">{quiet ? tp('cine.quiet', unit) : t('cine.introLine', { n: rows.length, s: rows.length > 1 ? 's' : '', time: duration(total.played) })}</p>
             <div class="cast">
               {#each rows as r, i (r.id)}
                 <span class="who" style:--c={personColor(r.id)} style:--d="{1700 + i * 140}ms"><span class="av">{initial(r.id)}</span>{personName(r.id)}</span>
@@ -344,11 +376,32 @@
               </ol>
             {/if}
 
+          {:else if slide.kind === 'mvp'}
+            <div class="icon">👑</div>
+            <h2 class="title">{t('cine.cat.mvp')}</h2>
+            <p class="sub">{t('cine.sub.mvp')}</p>
+            <div class="winners">
+              <div class="rays" aria-hidden="true"></div>
+              {#each slide.winners as w (w.id)}
+                <span class="who crowned" style:--c={personColor(w.id)}><span class="av">{initial(w.id)}</span>{personName(w.id)}</span>
+              {/each}
+            </div>
+            <div class="value"><CountUp value={slide.winners[0].v} format={(v) => counted('cine.v.mvp', v)} delay={1300} /></div>
+            {#if slide.rest.length}
+              <ol class="rest">
+                {#each slide.rest as r, i (r.id)}
+                  <li style:--c={personColor(r.id)} style:--d="{2300 + i * 170}ms">
+                    <span class="medal">{medal(r.rank)}</span><span class="nm">{personName(r.id)}</span><em>{counted('cine.v.mvp', r.v)}</em>
+                  </li>
+                {/each}
+              </ol>
+            {/if}
+
           {:else if slide.kind === 'you'}
             {@const me = slide.id}
             <div class="icon"><span class="av big-av" style:--c={personColor(me)}>{initial(me)}</span></div>
-            <h2 class="title">{t('cine.you')}</h2>
-            <p class="sub">{t('cine.youSub')}</p>
+            <h2 class="title">{tp('cine.you', unit)}</h2>
+            <p class="sub">{tp('cine.youSub', unit)}</p>
             <div class="mine">
               {#each slide.items as it, i (it.award.id)}
                 <div class="mcard" class:win={it.win} style:--a={it.award.color} style:--d="{900 + i * 90}ms">
@@ -363,9 +416,9 @@
             </div>
             {#if slide.partner}
               {@const mate = slide.partner.a === me ? slide.partner.b : slide.partner.a}
-              <p class="partner">🤝 {t('cine.you.partner')} <span class="nm" style:--c={personColor(mate)}>{personName(mate)}</span> · {duoValue(slide.partner.v)}</p>
+              <p class="partner">🤝 {tp('cine.you.partner', unit)} <span class="nm" style:--c={personColor(mate)}>{personName(mate)}</span> · {duoValue(slide.partner.v)}</p>
             {/if}
-            <p class="wins">{slide.wins ? `🏆 ${counted('cine.you.wins', slide.wins)}` : t('cine.you.noWin')}</p>
+            <p class="wins">{slide.wins ? `🏆 ${counted(unit === 'month' ? 'cine.you.wins.m' : 'cine.you.wins', slide.wins)}` : tp('cine.you.noWin', unit)}</p>
 
           {:else if slide.kind === 'nemesis'}
             {@const nem = slide.nem}
@@ -387,12 +440,12 @@
           {:else if slide.kind === 'final'}
             <div class="tabs" role="tablist">
               <button role="tab" aria-selected={hallMode === 'week'} class:on={hallMode === 'week'}
-                onclick={(e) => { e.stopPropagation(); hallMode = 'week'; }}>📅 {t('cine.tab.week')}</button>
+                onclick={(e) => { e.stopPropagation(); hallMode = 'week'; }}>📅 {tp('cine.tab.week', unit)}</button>
               <button role="tab" aria-selected={hallMode === 'all'} class:on={hallMode === 'all'} disabled={!all}
                 onclick={(e) => { e.stopPropagation(); hallMode = 'all'; }}>🏛️ {t('cine.tab.all')}</button>
             </div>
             {#key hallMode}
-              <h1 class="big">{hallMode === 'week' ? `🏆 ${t('cine.final')}` : `🏛️ ${t('cine.finalAll')}`}</h1>
+              <h1 class="big">{hallMode === 'week' ? `🏆 ${tp('cine.final', unit)}` : `🏛️ ${t('cine.finalAll')}`}</h1>
               <p class="range">{hallMode === 'week' ? range : sinceLabel}</p>
               {@render hall(hallMode === 'week' ? weekEntries : allEntries)}
               {#if hallChips.length}
@@ -411,7 +464,7 @@
 
           {:else}
             <div class="icon">🕯️</div>
-            <h2 class="title small">{t('cine.empty')}</h2>
+            <h2 class="title small">{tp('cine.empty', unit)}</h2>
             <p class="range">{#if weekLabel}{weekLabel} · {/if}{range}</p>
             <div class="actions">
               <button class="primary" onclick={(e) => { e.stopPropagation(); close(); }}>{t('common.close')}</button>
@@ -620,6 +673,12 @@
   .chip { padding: 0.12rem 0.6rem; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); }
   .actions { display: flex; gap: 0.8rem; justify-content: center; margin-top: 1rem; flex: none; animation: fade-up 0.6s 1.8s both; }
 
+  .who.crowned { position: relative; }
+  .who.crowned::before {
+    content: '👑'; position: absolute; left: 0.55em; top: -0.55em; font-size: 0.5em; transform: translateX(-50%) rotate(-12deg);
+    filter: drop-shadow(0 0 8px #ffd700);
+  }
+  .fcard.mvp { box-shadow: 0 0 22px rgba(255, 215, 0, 0.45), inset 0 0 22px rgba(255, 215, 0, 0.12); }
   .amp {
     align-self: center; font-family: var(--font-title); font-size: clamp(1.6rem, 4.5vw, 3rem); color: #fff;
     text-shadow: 0 0 20px var(--accent), 3px 3px 0 #000; animation: reveal 0.9s 1.15s cubic-bezier(0.2, 1.4, 0.4, 1) both;

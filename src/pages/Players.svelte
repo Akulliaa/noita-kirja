@@ -11,8 +11,12 @@
   import { MAP_CELLS } from '../lib/mapMask';
   import { positions, startPositions, ageSeconds } from '../lib/positions.svelte';
   import { readCount } from '../lib/reads.svelte';
-  import { playStats, loadPlayStats, summaryOf, duration, percent, type WeekData } from '../lib/playStats.svelte';
+  import { playStats, loadPlayStats, summaryOf, journalOf, causeLabel, duration, percent, type WeekData } from '../lib/playStats.svelte';
   import { loadAll, trophiesOf, trophyIcon, trophyName, weekName, type Trophy, type TrophyId } from '../lib/weekly.svelte';
+  import Rivalry from '../components/Rivalry.svelte';
+
+  const JOURNAL_MAX = 10;
+  const when = (s: string) => new Date(s).toLocaleString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   startPositions();
   loadPlayStats(); // fresh numbers on each visit
 
@@ -77,6 +81,7 @@
 <div class="row head">
   <h1>🧙 {t('nav.players')}</h1>
   <span class="spacer"></span>
+  <button onclick={() => document.getElementById('rivalry')?.scrollIntoView({ behavior: 'smooth' })}>⚔️ {t('rival.title')}</button>
   <a class="btn" href="#/tracker">🎮 {t('nav.tracker')}</a>
   <a class="btn" href="#/map">🌍 {t('map.global')}</a>
 </div>
@@ -206,12 +211,42 @@
             </div>
           {/if}
         </div>
+
+        <!-- run journal: the latest runs and how each one ended -->
+        {@const runs = journalOf(p.id)}
+        {#if runs.length}
+          <details class="journal">
+            <summary>📜 {t('journal.title', { n: runs.length })}</summary>
+            <ol>
+              {#each runs.slice(0, JOURNAL_MAX) as j (j.run.id)}
+                {@const lastDeath = j.deaths[j.deaths.length - 1]}
+                <li class:live={j.live}>
+                  <span class="jdate">{when(j.run.started_at)}</span>
+                  <span class="jstats">
+                    <span title={t('journal.length')}>⏱ {duration(j.run.seconds)}</span>
+                    {#if j.pct > 0}<span title={t('journal.map')}>🗺️ {percent(j.pct)} %</span>{/if}
+                    {#if j.run.kills}<span title={t('recap.kills')}>⚔️ {j.run.kills.toLocaleString(i18n.lang)}</span>{/if}
+                    {#if j.run.gold}<span title={t('recap.gold')}>💰 {j.run.gold.toLocaleString(i18n.lang)}</span>{/if}
+                  </span>
+                  <span class="jend">
+                    {#if j.live}🟢 {t('journal.live')}
+                    {:else if lastDeath}💀 {causeLabel(lastDeath)}{#if j.deaths.length > 1} <span class="muted">({t('journal.deaths', { n: j.deaths.length })})</span>{/if}
+                    {:else}<span class="muted">⏹ {t('journal.stopped')}</span>{/if}
+                  </span>
+                </li>
+              {/each}
+            </ol>
+            {#if runs.length > JOURNAL_MAX}<p class="muted small">{t('journal.older', { n: runs.length - JOURNAL_MAX })}</p>{/if}
+          </details>
+        {/if}
       {/if}
 
       <a class="btn mapbtn" href={`#/map?player=${p.id}`}>🗺️ {t('players.seeMap')}</a>
     </div>
   {/each}
 </div>
+
+<Rivalry all={allData} {trophies} />
 
 <style>
   .head h1 { margin: 0; }
@@ -269,6 +304,14 @@
   .runs dd { margin: 0; text-align: right; font-weight: 700; color: var(--gold-bright); white-space: nowrap; }
   .causes ol { margin: 0.2rem 0 0; padding-left: 1.4rem; font-size: 0.88rem; }
   .cname { font-weight: 700; }
+  .journal { background: rgba(0, 0, 0, 0.22); border-left: 3px solid var(--c); padding: 0.35rem 0.6rem; }
+  .journal summary { cursor: pointer; font-weight: 700; font-size: 0.92rem; color: var(--gold); }
+  .journal ol { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.3rem; }
+  .journal li { display: grid; gap: 0.05rem; padding: 0.3rem 0 0.3rem 0.5rem; border-left: 2px solid rgba(255, 255, 255, 0.12); font-size: 0.84rem; }
+  .journal li.live { border-left-color: #6f9a4a; }
+  .jdate { color: var(--text-dim); font-size: 0.78rem; }
+  .jstats { display: flex; flex-wrap: wrap; gap: 0.15rem 0.7rem; font-weight: 700; color: var(--gold-bright); }
+  .jend { overflow-wrap: anywhere; }
   .rbar { height: 4px; background: rgba(0, 0, 0, 0.4); }
   .rbar div { height: 100%; background: linear-gradient(90deg, var(--gold), var(--gold-bright)); }
 </style>

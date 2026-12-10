@@ -17,14 +17,15 @@ export interface LibraryPrefs {
   blurUnread: boolean;    // blur the books I haven't read in the game yet
 }
 export interface RecapPrefs {
-  seen: string | null;    // Monday (YYYY-MM-DD) of the week whose opening already showed last week's recap
+  seen: string | null;      // Monday (YYYY-MM-DD) of the week whose opening already showed last week's recap
+  seenMonth: string | null; // 1st (YYYY-MM-DD) of the month whose opening already showed last month's recap
 }
 export interface Prefs { map: MapPrefs; library: LibraryPrefs; recap: RecapPrefs }
 
 const DEFAULTS: Prefs = {
   map: { hidden: [], includeReaders: false, showPins: true, showBooks: true, showRunes: true, showQuests: true, runOnly: false, pastAlpha: 0.15 },
   library: { blurUnread: true },
-  recap: { seen: null },
+  recap: { seen: null, seenMonth: null },
 };
 
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
@@ -46,7 +47,10 @@ function merge(raw: any): Prefs {
       pastAlpha: typeof m.pastAlpha === 'number' && m.pastAlpha >= 0 && m.pastAlpha <= 1 ? m.pastAlpha : D.pastAlpha,
     },
     library: { blurUnread: bool(l.blurUnread, DEFAULTS.library.blurUnread) },
-    recap: { seen: typeof r.seen === 'string' ? r.seen : null },
+    recap: {
+      seen: typeof r.seen === 'string' ? r.seen : null,
+      seenMonth: typeof r.seenMonth === 'string' ? r.seenMonth : null,
+    },
   };
 }
 

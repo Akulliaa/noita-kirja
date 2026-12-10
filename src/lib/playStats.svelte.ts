@@ -3,7 +3,7 @@ import { supabase } from './supabase';
 import { MAP_CELLS } from './mapMask';
 import { t, i18n } from './i18n.svelte';
 
-export interface RunRow {
+export interface RunRow extends Counters {
   id: number; player_id: string; run_id: string | null; started_at: string; last_at: string;
   seconds: number; cells: number; new_cells: number; deaths: number;
 }
@@ -34,11 +34,19 @@ async function fetchAll<T>(build: () => any): Promise<T[]> {
 export const playStats = $state<{ loaded: boolean; error: string; runs: RunRow[]; deaths: DeathRow[] }>(
   { loaded: false, error: '', runs: [], deaths: [] });
 
+const COUNTER_COLS = ',kills,gold,shots,kicks,damage';
+
+/** Runs (filtered by `filter`), with the game counters when migration 013 is run. */
+async function loadRuns(filter: (q: any) => any = (q) => q): Promise<RunRow[]> {
+  const q = (cols: string) => fetchAll<RunRow>(() => filter(supabase.from('runs').select(cols)).order('id'));
+  try { return await q(RUN_COLS + COUNTER_COLS); } catch { return q(RUN_COLS); }
+}
+
 /** Load every run and death (small tables). Called again to refresh. */
 export async function loadPlayStats() {
   try {
     const [runs, deaths] = await Promise.all([
-      fetchAll<RunRow>(() => supabase.from('runs').select(RUN_COLS).order('id')),
+      loadRuns(),
       fetchAll<DeathRow>(() => supabase.from('deaths').select(DEATH_COLS).order('id')),
     ]);
     playStats.runs = runs;
@@ -128,6 +136,34 @@ export function summaryOf(player: string, now = Date.now()): Summary {
 }
 
 // ---------------------------------------------------------------------------
+// A player's run journal
+// ---------------------------------------------------------------------------
+export interface JournalEntry {
+  run: RunRow;
+  live: boolean;       // still being played
+  deaths: DeathRow[];  // in this run, oldest first (several with multiplayer revives)
+  pct: number;         // % of the map covered in this run
+}
+
+/** A player's runs, newest first (instant restarts left out). */
+export function journalOf(player: string, now = Date.now()): JournalEntry[] {
+  const byRun = new Map<number, DeathRow[]>();
+  for (const d of playStats.deaths) {
+    if (d.player_id !== player || d.run_ref == null) continue;
+    (byRun.get(d.run_ref) ?? byRun.set(d.run_ref, []).get(d.run_ref)!).push(d);
+  }
+  return playStats.runs
+    .filter((r) => r.player_id === player && isRealRun(r, now))
+    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
+    .map((r) => ({
+      run: r,
+      live: now - Date.parse(r.last_at) < IN_PROGRESS,
+      deaths: (byRun.get(r.id) ?? []).sort((a, b) => Date.parse(a.died_at) - Date.parse(b.died_at)),
+      pct: (r.cells / MAP_CELLS) * 100,
+    }));
+}
+
+// ---------------------------------------------------------------------------
 // Formatting
 // ---------------------------------------------------------------------------
 /** 4380 -> "1 h 13 min", 300 -> "5 min". */
@@ -154,10 +190,22 @@ export function weekStart(offset = 0): Date {
   return d;
 }
 
+/** The 1st of the month (00:00 local time), `offset` months from this one. */
+export function monthStart(offset = 0): Date {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(1);
+  d.setMonth(d.getMonth() + offset);
+  return d;
+}
+
+/** A recap covers a week (Monday → Sunday) or a calendar month. */
+export type Unit = 'week' | 'month';
+export const periodStart = (unit: Unit, offset: number) => (unit === 'month' ? monthStart(offset) : weekStart(offset));
+
 export interface WeekData { hours: HourRow[]; runs: RunRow[]; deaths: DeathRow[] }
 
 const HOUR_COLS = 'player_id,hour,seconds,cells,new_cells';
-const COUNTER_COLS = ',kills,gold,shots,kicks,damage';
 
 /** Hourly activity; without the game counters when migration 013 isn't run yet. */
 async function loadHours(a: string, b: string): Promise<HourRow[]> {
@@ -170,7 +218,7 @@ export async function loadWeek(from: Date, to: Date): Promise<WeekData> {
   const a = from.toISOString(), b = to.toISOString();
   const [hours, runs, deaths] = await Promise.all([
     loadHours(a, b),
-    fetchAll<RunRow>(() => supabase.from('runs').select(RUN_COLS).gte('started_at', a).lt('started_at', b).order('id')),
+    loadRuns((q) => q.gte('started_at', a).lt('started_at', b)),
     fetchAll<DeathRow>(() => supabase.from('deaths').select(DEATH_COLS).gte('died_at', a).lt('died_at', b).order('id')),
   ]);
   return { hours, runs, deaths };

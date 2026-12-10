@@ -1,14 +1,17 @@
-// Weekly recap: what each player did during one week, the week's "awards", and the
-// cinematic recap (opened by a button on Home, and by itself at the first visit of a new week).
+// Weekly / monthly recap: what each player did during a period, the period's "awards", and the
+// cinematic recap (opened by a button on Home, and by itself at the first visit of a new week / month).
 import { MAP_CELLS } from './mapMask';
 import { people } from './live.svelte';
 import { books } from './stores';
 import { reads } from './reads.svelte';
+import { alchemy } from './alchemy.svelte';
 import { t, i18n, type Key } from './i18n.svelte';
 import { prefs, loadPrefs, setRecapPrefs } from './prefs.svelte';
-import { weekStart, loadWeek, isRealRun, duration, percent, causeKey, causeLabel, type WeekData } from './playStats.svelte';
+import {
+  weekStart, monthStart, loadWeek, isRealRun, duration, percent, causeKey, causeLabel, type WeekData, type Unit,
+} from './playStats.svelte';
 
-export const STATS = ['played', 'runs', 'deaths', 'ground', 'found', 'read', 'kills', 'gold', 'shots', 'kicks', 'damage', 'longest'] as const;
+export const STATS = ['played', 'runs', 'deaths', 'ground', 'found', 'read', 'mixtures', 'kills', 'gold', 'shots', 'kicks', 'damage', 'longest'] as const;
 export type Stat = (typeof STATS)[number];
 export type PlayerWeek = { id: string } & Record<Stat, number>;
 
@@ -38,6 +41,8 @@ export function playerWeeks(data: WeekData, from: Date, to: Date): PlayerWeek[] 
   for (const bk of books.state.items) if (bk.found_by && inWeek(bk.created_at)) row(bk.found_by).found++;
   for (const [pid, list] of Object.entries(reads.by))
     for (const rd of Object.values(list)) if (inWeek(rd.read_at)) row(pid).read++;
+  // alchemy: mixtures recorded (only counted, nothing about what they are)
+  for (const mx of alchemy.mixtures) if (mx.created_by && inWeek(mx.created_at)) row(mx.created_by).mixtures++;
   const members = new Set(people.state.items.filter((p) => p.role !== 'pending').map((p) => p.id));
   return [...m.values()]
     .filter((r) => members.has(r.id) && STATS.some((s) => r[s] > 0))
@@ -67,13 +72,24 @@ export const AWARDS: Award[] = [
   { id: 'deaths', icon: '💀', color: '#c9b8ff' },
   { id: 'found', icon: '📚', color: '#e2b450' },
   { id: 'read', icon: '📖', color: '#f0dcae' },
+  { id: 'mixtures', icon: '⚗️', color: '#4dffc3' },
 ];
 
-/** A text with a count: {n} = the number, {s} = "s" when the word takes the plural. */
-export function counted(key: Key, v: number): string {
+/** A text with a count: {n} = the number, {s} = "s" when the word takes the plural ({ies}: "y" / "ies"). */
+export function counted(key: Key, v: number, vars: Record<string, string | number> = {}): string {
   const n = Math.round(v);
   const many = i18n.lang === 'fr' ? n > 1 : n !== 1;
-  return t(key, { n: n.toLocaleString(i18n.lang), s: many ? 's' : '' });
+  return t(key, { ...vars, n: n.toLocaleString(i18n.lang), s: many ? 's' : '', ies: many ? 'ies' : 'y' });
+}
+
+/** The monthly version of a text when there is one ("…de la semaine" → "…du mois"). */
+export function tp(key: Key, unit: Unit, vars: Record<string, string | number> = {}): string {
+  if (unit === 'month') {
+    const mk = `${key}.m`;
+    const s = t(mk as Key, vars);
+    if (s !== mk) return s;
+  }
+  return t(key, vars);
 }
 
 /** A value of one statistic, ready to display ("427 monsters", "1 h 20 min", "+0.42 % of the map"…). */
@@ -115,9 +131,9 @@ export const LOWER_IS_BETTER: ReadonlySet<Stat> = new Set<Stat>(['deaths', 'dama
 export interface Delta { text: string; good: boolean | null; title: string }
 
 /** "▲ 40 %" / "▼ 50 %" / "new"; null when there is nothing to compare (prev undefined = not loaded). */
-export function deltaOf(id: Stat, cur: number, prev: number | undefined): Delta | null {
+export function deltaOf(id: Stat, cur: number, prev: number | undefined, unit: Unit = 'week'): Delta | null {
   if (prev === undefined || (!cur && !prev)) return null;
-  const title = t('cmp.vs', { v: prev ? fmtStat(id, prev) : '—' });
+  const title = tp('cmp.vs', unit, { v: prev ? fmtStat(id, prev) : '—' });
   if (!prev) return { text: t('cmp.new'), good: null, title };
   const p = Math.round(((cur - prev) / prev) * 100);
   if (!p) return { text: '=', good: null, title };
@@ -178,7 +194,24 @@ export function nemesisOf(data: WeekData, rows: PlayerWeek[]): Nemesis | null {
 export type Entry =
   | { kind: 'award'; award: Award; winners: Ranked[]; rest: Ranked[]; ranked: number }
   | { kind: 'duo'; duo: Duo; rest: Duo[] }
-  | { kind: 'nemesis'; nem: Nemesis };
+  | { kind: 'nemesis'; nem: Nemesis }
+  | { kind: 'mvp'; winners: Ranked[]; rest: Ranked[] };   // player of the month (monthly film only)
+
+export const MVP_COLOR = '#ffd700';
+
+/** Player of the month: most weekly trophies won in the weeks starting in [from, to). */
+export function mvpOf(trophies: Map<string, Trophy[]>, from: Date, to: Date): Entry | null {
+  const a = from.getTime(), b = to.getTime();
+  const members = new Set(people.state.items.filter((p) => p.role !== 'pending').map((p) => p.id));
+  const list = [...trophies]
+    .filter(([id]) => members.has(id))
+    .map(([id, trs]) => ({ id, v: trs.filter((x) => x.week.getTime() >= a && x.week.getTime() < b).length, rank: 0 }))
+    .filter((x) => x.v > 0)
+    .sort((p, q) => q.v - p.v);
+  if (!list.length) return null;
+  for (const x of list) x.rank = 1 + list.filter((y) => y.v > x.v).length;
+  return { kind: 'mvp', winners: list.filter((x) => x.rank === 1), rest: list.filter((x) => x.rank > 1).slice(0, 4) };
+}
 
 export function awardsOf(rows: PlayerWeek[], data: WeekData, quiet = false): Entry[] {
   // quiet week: every category, everyone tied at zero (no duo, no nemesis without anything played)
@@ -249,6 +282,7 @@ export function firstDate(d: WeekData): Date | null {
   for (const x of d.deaths) see(x.died_at);
   for (const bk of books.state.items) if (bk.found_by) see(bk.created_at);
   for (const list of Object.values(reads.by)) for (const rd of Object.values(list)) see(rd.read_at);
+  for (const mx of alchemy.mixtures) if (mx.created_by) see(mx.created_at);
   return min === Infinity ? null : new Date(min);
 }
 
@@ -287,14 +321,23 @@ export const weekName = (w: Date) =>
 // ---------------------------------------------------------------------------
 // The cinematic recap
 // ---------------------------------------------------------------------------
-/** offset: week to show (0 = this week, -1 = last week); null = this week, or last week if this one is empty. */
-export const cinema = $state<{ open: boolean; offset: number | null }>({ open: false, offset: null });
+/** unit: week or month; offset: period to show (0 = current, -1 = previous);
+ *  null = the current one, or the previous one if nothing happened yet in the current one. */
+export const cinema = $state<{ open: boolean; unit: Unit; offset: number | null }>({ open: false, unit: 'week', offset: null });
 
-export function openRecap(offset: number | null = null) {
+/** Films waiting to be played after the one on screen (e.g. last month's, then last week's). */
+let queue: { unit: Unit; offset: number }[] = [];
+
+export function openRecap(offset: number | null = null, unit: Unit = 'week') {
+  cinema.unit = unit;
   cinema.offset = offset;
   cinema.open = true;
 }
-export const closeRecap = () => { cinema.open = false; };
+export function closeRecap() {
+  cinema.open = false;
+  const next = queue.shift();
+  if (next) setTimeout(() => openRecap(next.offset, next.unit), 500);
+}
 
 export const hasActivity = (d: WeekData) => d.hours.length > 0 || d.runs.length > 0 || d.deaths.length > 0;
 
@@ -303,15 +346,27 @@ const dayKey = (d: Date) =>
 
 let autoChecked = false;
 
-/** First visit of a new week (from Monday): play last week's recap, once per account. */
+/** First visit of a new month / week: play last month's and / or last week's recap, once per account. */
 export async function autoRecap() {
   if (autoChecked) return;
   autoChecked = true;
   await loadPrefs();
-  const key = dayKey(weekStart(0));
-  if (prefs.value.recap.seen === key) return;
-  let data: WeekData;
-  try { data = await loadWeek(weekStart(-1), weekStart(0)); } catch { return; } // statistics not available (yet)
-  setRecapPrefs({ seen: key });
-  if (hasActivity(data) && !cinema.open) openRecap(-1);
+  const wkey = dayKey(weekStart(0)), mkey = dayKey(monthStart(0));
+  const due: { unit: Unit; offset: number }[] = [];
+  try {
+    if (prefs.value.recap.seenMonth !== mkey) {
+      const d = await loadWeek(monthStart(-1), monthStart(0));
+      setRecapPrefs({ seenMonth: mkey });
+      if (hasActivity(d)) due.push({ unit: 'month', offset: -1 });
+    }
+    if (prefs.value.recap.seen !== wkey) {
+      const d = await loadWeek(weekStart(-1), weekStart(0));
+      setRecapPrefs({ seen: wkey });
+      if (hasActivity(d)) due.push({ unit: 'week', offset: -1 });
+    }
+  } catch { return; } // statistics not available (yet)
+  if (!due.length || cinema.open) return;
+  const [first, ...rest] = due;
+  queue = rest;
+  openRecap(first.offset, first.unit);
 }
