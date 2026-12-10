@@ -55,6 +55,12 @@ export function zeroWeeks(): PlayerWeek[] {
   return people.state.items.filter((p) => p.role !== 'pending').map((p) => ({ id: p.id, ...zero }));
 }
 
+/** The players who did something, then every other member at zero (so nobody is left out). */
+export function withEveryone(rows: PlayerWeek[]): PlayerWeek[] {
+  const seen = new Set(rows.map((r) => r.id));
+  return [...rows, ...zeroWeeks().filter((r) => !seen.has(r.id))];
+}
+
 // ---------------------------------------------------------------------------
 // Awards (one slide each in the cinematic recap, in this order)
 // ---------------------------------------------------------------------------
@@ -213,17 +219,14 @@ export function mvpOf(trophies: Map<string, Trophy[]>, from: Date, to: Date): En
   return { kind: 'mvp', winners: list.filter((x) => x.rank === 1), rest: list.filter((x) => x.rank > 1).slice(0, 4) };
 }
 
-export function awardsOf(rows: PlayerWeek[], data: WeekData, quiet = false): Entry[] {
-  // quiet week: every category, everyone tied at zero (no duo, no nemesis without anything played)
-  if (quiet) {
-    return AWARDS.map((award) => ({
-      kind: 'award' as const, award, winners: rows.map((r) => ({ id: r.id, v: 0, rank: 1 })), rest: [], ranked: rows.length,
-    }));
-  }
+/** all = every category, even the ones nobody scored in (shown with everyone tied at zero);
+ *  otherwise only the categories someone scored in (used for the trophies). */
+export function awardsOf(rows: PlayerWeek[], data: WeekData, all = false): Entry[] {
   const out: Entry[] = [];
   for (const award of AWARDS) {
     const r = ranking(rows, award.id);
     if (r.length) out.push({ kind: 'award', award, winners: r.filter((x) => x.rank === 1), rest: r.filter((x) => x.rank > 1).slice(0, 4), ranked: r.length });
+    else if (all && rows.length) out.push({ kind: 'award', award, winners: rows.map((x) => ({ id: x.id, v: 0, rank: 1 })), rest: [], ranked: 0 });
     if (award.id === 'played') {
       const d = duos(data, rows);
       if (d.length) out.push({ kind: 'duo', duo: d[0], rest: d.slice(1, 3) });

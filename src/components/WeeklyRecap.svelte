@@ -6,7 +6,7 @@
   import { MAP_CELLS } from '../lib/mapMask';
   import { periodStart, loadWeek, duration, percent, type WeekData, type Unit } from '../lib/playStats.svelte';
   import {
-    playerWeeks, zeroWeeks, openRecap, totalsOf, deltaOf, tp, loadAll, trophiesOf, firstDate, ALL_FROM, allTo,
+    playerWeeks, withEveryone, openRecap, totalsOf, deltaOf, tp, loadAll, trophiesOf, firstDate, ALL_FROM, allTo,
     type PlayerWeek, type Stat,
   } from '../lib/weekly.svelte';
 
@@ -49,9 +49,9 @@
   const played = $derived(
     mode !== 'all' ? (data ? playerWeeks(data, from, to) : [])
       : all ? playerWeeks(all, ALL_FROM, allTo()) : []);
-  // nobody played: still list everyone, at zero
+  // every member is listed, at zero when they didn't play
   const quiet = $derived(!!shown && !played.length);
-  const rows = $derived(quiet ? zeroWeeks() : played);
+  const rows = $derived(shown ? withEveryone(played) : []);
   const total = $derived(totalsOf(rows));
   const prevTotal = $derived(mode !== 'all' && prevData ? totalsOf(playerWeeks(prevData, prevFrom, from)) : null);
   const best = $derived(Object.fromEntries(COLS.map((c) => [c, Math.max(0, ...rows.map((r) => r[c]))])) as Record<Col, number>);

@@ -42,7 +42,7 @@
         fmt: (v) => (s === 'played' || s === 'longest' ? duration(v) : fmtStat(s, v)), lower: LOWER_IS_BETTER.has(s),
       });
     }
-    return out.filter((l) => l.va > 0 || l.vb > 0);
+    return out; // every line, even at 0 – 0
   });
 
   /** 'a' | 'b' | null (tie) */

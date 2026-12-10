@@ -212,11 +212,18 @@
           {/if}
         </div>
 
-        <!-- run journal: the latest runs and how each one ended -->
-        {@const runs = journalOf(p.id)}
-        {#if runs.length}
-          <details class="journal">
-            <summary>📜 {t('journal.title', { n: runs.length })}</summary>
+      {/if}
+
+      <!-- run journal: the latest runs and how each one ended (always shown, empty until a run is recorded) -->
+      {#if playStats.loaded}
+        {@const runs = playStats.error ? [] : journalOf(p.id)}
+        <details class="journal">
+          <summary>📜 {t('journal.title', { n: runs.length })}</summary>
+          {#if playStats.error}
+            <p class="muted small">{t('recap.error')}</p>
+          {:else if !runs.length}
+            <p class="muted small">{t('journal.empty')}</p>
+          {:else}
             <ol>
               {#each runs.slice(0, JOURNAL_MAX) as j (j.run.id)}
                 {@const lastDeath = j.deaths[j.deaths.length - 1]}
@@ -237,8 +244,8 @@
               {/each}
             </ol>
             {#if runs.length > JOURNAL_MAX}<p class="muted small">{t('journal.older', { n: runs.length - JOURNAL_MAX })}</p>{/if}
-          </details>
-        {/if}
+          {/if}
+        </details>
       {/if}
 
       <a class="btn mapbtn" href={`#/map?player=${p.id}`}>🗺️ {t('players.seeMap')}</a>

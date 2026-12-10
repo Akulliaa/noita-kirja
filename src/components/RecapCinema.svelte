@@ -14,7 +14,7 @@
   import { alchemy } from '../lib/alchemy.svelte';
   import { periodStart, loadWeek, duration, type WeekData } from '../lib/playStats.svelte';
   import {
-    cinema, closeRecap, hasActivity, playerWeeks, zeroWeeks, ranking, awardsOf, duos, deltaOf, totalsOf, ordinal,
+    cinema, closeRecap, hasActivity, playerWeeks, withEveryone, ranking, awardsOf, duos, deltaOf, totalsOf, ordinal,
     fmtStat, counted, tp, loadAll, firstDate, trophiesOf, mvpOf, AWARDS, ALL_FROM, allTo, DUO_COLOR, NEMESIS_COLOR, MVP_COLOR,
     type Award, type Entry, type Duo, type Delta, type PlayerWeek, type Stat,
   } from '../lib/weekly.svelte';
@@ -46,7 +46,8 @@
   let paused = $state(false);
   let closing = $state(false);
   let hallMode = $state<'week' | 'all'>('week');
-  let quiet = $state(false);                    // nobody played: everyone shown at zero
+  let quiet = $state(false);                    // nobody did anything: everyone shown at zero
+  let active = $state(0);                       // players who did something in the period
   let root: HTMLDivElement;
 
   const from = $derived(periodStart(unit, offset));
@@ -76,8 +77,8 @@
     .sort((a, b) => Number(b.kind === 'mvp') - Number(a.kind === 'mvp'))); // player of the month first
 
   // all time (loaded in the background; the tab stays off until it's there)
-  const allRows = $derived(all ? playerWeeks(all, ALL_FROM, allTo()) : []);
-  const allEntries = $derived(all ? awardsOf(allRows, all) : []);
+  const allRows = $derived(all ? withEveryone(playerWeeks(all, ALL_FROM, allTo())) : []);
+  const allEntries = $derived(all ? awardsOf(allRows, all, true) : []);
   const sinceLabel = $derived.by(() => {
     const f = all ? firstDate(all) : null;
     return f ? t('cine.since', { date: f.toLocaleDateString(lang(), { day: 'numeric', month: 'long', year: 'numeric' }) }) : '';
@@ -101,10 +102,11 @@
     size: Math.random() < 0.75 ? 3 : 5, drift: (Math.random() - 0.5) * 140,
   }));
 
-  /** quiet = nobody played: every member is shown at zero in every category. */
+  /** Every category gets its scene and every member is in it (at zero when they didn't play);
+   *  quiet = nobody did anything at all. */
   function build(list: PlayerWeek[], d: WeekData, before: PlayerWeek[] | null, quiet: boolean): Slide[] {
     if (!list.length) return [{ kind: 'empty' }];
-    const entries = awardsOf(list, d, quiet);
+    const entries = awardsOf(list, d, true);
     const out: Slide[] = [{ kind: 'intro' }, ...entries];
 
     // monthly film: player of the month (most weekly trophies won during the month)
@@ -113,12 +115,12 @@
       if (mvp) out.push(mvp);
     }
 
-    // the viewer's own week (when they played, or everything at zero in a quiet week)
+    // the viewer's own week: every category, at zero where they did nothing
     const me = auth.profile?.id;
     const mine = list.find((r) => r.id === me);
-    if (me && mine && (quiet || AWARDS.some((a) => mine[a.id] > 0))) {
+    if (me && mine) {
       const old = before?.find((r) => r.id === me);
-      const items = AWARDS.filter((a) => quiet || mine[a.id] > 0).map((a) => {
+      const items = AWARDS.map((a) => {
         const r = ranking(list, a.id);
         const x = r.find((y) => y.id === me);
         return {
@@ -127,7 +129,8 @@
         };
       });
       const partner = duos(d, list).find((p) => p.a === me || p.b === me) ?? null;
-      const wins = quiet ? 0 : out.filter((e) => ((e.kind === 'award' || e.kind === 'mvp') && e.winners.some((w) => w.id === me))
+      // titles really won (a tie at zero isn't one)
+      const wins = out.filter((e) => ((e.kind === 'award' || e.kind === 'mvp') && e.winners.some((w) => w.id === me && w.v > 0))
         || (e.kind === 'duo' && (e.duo.a === me || e.duo.b === me))).length;
       out.push({ kind: 'you', id: me, items, partner, wins });
     }
@@ -186,7 +189,8 @@
     untrack(() => {
       const list = playerWeeks(data!, from, to);
       quiet = !list.length;
-      rows = quiet ? zeroWeeks() : list;
+      active = list.length;
+      rows = withEveryone(list);
       prevRows = prevData ? playerWeeks(prevData, periodStart(unit, offset - 1), from) : null;
       slides = build(rows, data!, prevRows, quiet);
       show(0);
@@ -324,7 +328,7 @@
             <p class="kicker">✦ {t('cine.presents')} ✦</p>
             <h1 class="big">{tp('cine.intro', unit)}</h1>
             <p class="range">{#if weekLabel}{weekLabel} · {/if}{range}</p>
-            <p class="sub">{quiet ? tp('cine.quiet', unit) : t('cine.introLine', { n: rows.length, s: rows.length > 1 ? 's' : '', time: duration(total.played) })}</p>
+            <p class="sub">{quiet ? tp('cine.quiet', unit) : t('cine.introLine', { n: active, s: active > 1 ? 's' : '', time: duration(total.played) })}</p>
             <div class="cast">
               {#each rows as r, i (r.id)}
                 <span class="who" style:--c={personColor(r.id)} style:--d="{1700 + i * 140}ms"><span class="av">{initial(r.id)}</span>{personName(r.id)}</span>
