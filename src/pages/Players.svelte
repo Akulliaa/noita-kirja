@@ -11,7 +11,9 @@
   import { MAP_CELLS } from '../lib/mapMask';
   import { positions, startPositions, ageSeconds } from '../lib/positions.svelte';
   import { readCount } from '../lib/reads.svelte';
+  import { playStats, loadPlayStats, summaryOf, duration, percent } from '../lib/playStats.svelte';
   startPositions();
+  loadPlayStats(); // fresh numbers on each visit
 
   startFog(); books.start(); notes.start(); glyphs.start(); pins.start(); startSecrets();
 
@@ -145,6 +147,37 @@
         <span class="spacer"></span>
         <span>{t('admin.since')} {fmt(p.created_at)}</span>
       </div>
+
+      <!-- averages over the runs recorded by the tracker -->
+      {#if playStats.loaded && !playStats.error}
+        {@const s = summaryOf(p.id)}
+        <div class="runs" title={t('stats.help')}>
+          <div class="rhead">
+            <strong>🎲 {t('stats.runs', { n: s.runs })}</strong>
+            {#if s.played >= 60}<span class="muted small">⏱ {t('stats.played', { d: duration(s.played) })}</span>{/if}
+          </div>
+          {#if s.runs || s.deaths}
+            <dl>
+              <dt>{t('stats.avgRun')}</dt><dd>{duration(s.avgRun)}</dd>
+              <dt>{t('stats.avgLife')}</dt><dd>{duration(s.avgLife)}</dd>
+              <dt>{t('stats.avgMap')}</dt><dd>{s.avgPct == null ? '—' : `${percent(s.avgPct)} %`}</dd>
+              <dt>{t('stats.longest')}</dt><dd>{duration(s.bestRun)}</dd>
+              <dt>{t('stats.widest')}</dt><dd>{s.bestPct == null ? '—' : `${percent(s.bestPct)} %`}</dd>
+            </dl>
+          {:else}
+            <span class="muted small">{t('stats.none')}</span>
+          {/if}
+          {#if s.deaths}
+            <div class="causes">
+              <span class="muted small">💀 {t('stats.deaths', { n: s.deaths })}</span>
+              <ol>
+                {#each s.causes as c, i (i)}<li><span class="cname">{c.label}</span> <span class="muted">×{c.n}</span></li>{/each}
+              </ol>
+            </div>
+          {/if}
+        </div>
+      {/if}
+
       <a class="btn mapbtn" href={`#/map?player=${p.id}`}>🗺️ {t('players.seeMap')}</a>
     </div>
   {/each}
@@ -193,6 +226,13 @@
   .pips { display: inline-flex; gap: 2px; }
   .pips i { width: 5px; height: 5px; background: rgba(255, 255, 255, 0.15); }
   .pips i.on { background: currentColor; }
+  .runs { display: grid; gap: 0.35rem; padding: 0.5rem 0.6rem; background: rgba(0, 0, 0, 0.22); border-left: 3px solid var(--c); }
+  .rhead { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
+  .runs dl { display: grid; grid-template-columns: 1fr auto; gap: 0.15rem 0.8rem; margin: 0; font-size: 0.88rem; }
+  .runs dt { color: var(--text-dim); }
+  .runs dd { margin: 0; text-align: right; font-weight: 700; color: var(--gold-bright); white-space: nowrap; }
+  .causes ol { margin: 0.2rem 0 0; padding-left: 1.4rem; font-size: 0.88rem; }
+  .cname { font-weight: 700; }
   .rbar { height: 4px; background: rgba(0, 0, 0, 0.4); }
   .rbar div { height: 100%; background: linear-gradient(90deg, var(--gold), var(--gold-bright)); }
 </style>

@@ -7,6 +7,7 @@
   import { KIND_ICON } from '../lib/noteMeta';
   import { lt } from '../lib/loc';
   import Cauldron from '../components/Cauldron.svelte';
+  import WeeklyRecap from '../components/WeeklyRecap.svelte';
   import type { NoteKind } from '../lib/types';
   const fmt = (s: string) => new Date(s).toLocaleString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -83,6 +84,8 @@
     </a>
   {/each}
 </div>
+
+<WeeklyRecap />
 
 {#if recent.length}
   <section class="card recent">

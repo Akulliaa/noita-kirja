@@ -1,5 +1,6 @@
 -- Noita Kirja Tracker
--- Reads where your character is and sends it to your group's Noita Kirja map.
+-- Reads where your character is and sends it to your group's Noita Kirja map,
+-- plus what killed you when you die (for the group's statistics).
 -- It does not change anything in the game.
 --
 -- How: every second (while moving) the recent positions are written to a small file in this
@@ -137,22 +138,8 @@ local function requeue(pts)
   points = merged
 end
 
-local function send(pts)
-  local parts = {}
-  for i, p in ipairs(pts) do
-    parts[i] = string.format("[%d,%d]", math.floor(p[1] + 0.5), math.floor(p[2] + 0.5))
-  end
-  local run = current_run()
-  local run_json = (run and run:match("^[%w%-]+$")) and ('"' .. run .. '"') or "null"
-  local body = string.format('{"p_key":"%s","p_points":[%s],"p_radius":%d,"p_run":%s}',
-    cfg.key, table.concat(parts, ","), tonumber(cfg.radius) or 200, run_json)
-
-  -- Several slots so a slow answer never collides with the next send.
-  local slot = nil
-  for i = 1, SLOTS do if not slots[i] then slot = i; break end end
-  if not slot then return false end -- all still busy: keep the points for later
-  local file = WORK .. "noita_kirja_out" .. slot .. ".json"
-  local resp = WORK .. "noita_kirja_response" .. slot .. ".txt"
+-- Write the body to a file and let curl.exe post it in the background.
+local function post(url, body, file, resp)
   local fh = io.open(file, "w")
   if not fh then
     if not reported.write then reported.write = true; say("cannot write " .. file .. ", retrying") end
@@ -163,13 +150,130 @@ local function send(pts)
   pcall(os.remove, resp)
   local cmd = string.format(
     'curl.exe -s -m 8 -o "%s" -X POST "%s" -H "apikey: %s" -H "Content-Type: application/json" --data-binary "@%s"',
-    resp, cfg.url, cfg.apikey, file)
-  if run_hidden(cmd) then
+    resp, url, cfg.apikey, file)
+  if run_hidden(cmd) then return true end
+  if not reported.curl then reported.curl = true; say("could not start curl.exe (Windows 10/11 needed), retrying") end
+  return false
+end
+
+local function run_json()
+  local run = current_run()
+  return (run and run:match("^[%w%-]+$")) and ('"' .. run .. '"') or "null"
+end
+
+local function send(pts)
+  local parts = {}
+  for i, p in ipairs(pts) do
+    parts[i] = string.format("[%d,%d]", math.floor(p[1] + 0.5), math.floor(p[2] + 0.5))
+  end
+  local body = string.format('{"p_key":"%s","p_points":[%s],"p_radius":%d,"p_run":%s}',
+    cfg.key, table.concat(parts, ","), tonumber(cfg.radius) or 200, run_json())
+
+  -- Several slots so a slow answer never collides with the next send.
+  local slot = nil
+  for i = 1, SLOTS do if not slots[i] then slot = i; break end end
+  if not slot then return false end -- all still busy: keep the points for later
+  if post(cfg.url, body, WORK .. "noita_kirja_out" .. slot .. ".json", WORK .. "noita_kirja_response" .. slot .. ".txt") then
     slots[slot] = { at = now(), pts = pts }
     return true
   end
-  if not reported.curl then reported.curl = true; say("could not start curl.exe (Windows 10/11 needed), retrying") end
   return false
+end
+
+-- ---------------------------------------------------------------------------
+-- Deaths: a small listener on your character (files/death.lua) notes what killed
+-- you; the game's own "player died" event is a backup. Each death is sent once.
+-- ---------------------------------------------------------------------------
+local DEATH_SCRIPT = DIR .. "files/death.lua"
+local DEATH_KEY = "noita_kirja_death"
+local death = nil          -- waiting to be sent: { body, tries, next_at, at }
+local last_death = -1000   -- os.time() of the last death noted
+
+local function json_str(s)
+  if s == nil or s == "" then return "null" end
+  local out = tostring(s):gsub('[%c"\\]', function(ch)
+    if ch == '"' then return '\\"' elseif ch == "\\" then return "\\\\" end
+    return " "
+  end)
+  return '"' .. out .. '"'
+end
+
+-- Name of a game text key ("$...") in the player's language.
+local function tr(key)
+  if not key or key == "" or key:sub(1, 1) ~= "$" then return key or "" end
+  local ok, s = pcall(GameTextGetTranslatedOrNot, key)
+  if ok and type(s) == "string" and s ~= "" then return s end
+  return key
+end
+
+-- Make sure your character (not other players' copies) carries the listener.
+local function watch_player()
+  for _, e in ipairs(EntityGetWithTag("player_unit") or {}) do
+    if not EntityHasTag(e, "ew_peer") and not EntityHasTag(e, "ew_notplayer") then
+      local has = false
+      for _, c in ipairs(EntityGetComponentIncludingDisabled(e, "LuaComponent") or {}) do
+        if ComponentGetValue2(c, "script_damage_received") == DEATH_SCRIPT then has = true; break end
+      end
+      if not has then
+        EntityAddComponent2(e, "LuaComponent", { script_damage_received = DEATH_SCRIPT, execute_every_n_frame = -1 })
+        log("death listener added to entity " .. e)
+      end
+    end
+  end
+end
+
+local function note_death(killer, damage, self_hit, x, y)
+  local t = now()
+  if t - last_death < 10 then return end -- same death seen twice
+  last_death = t
+  local function num(v) v = tonumber(v); return v and string.format("%d", math.floor(v + 0.5)) or "null" end
+  death = {
+    body = string.format(
+      '{"p_key":"%s","p_run":%s,"p_killer":%s,"p_killer_name":%s,"p_damage":%s,"p_damage_name":%s,"p_self":%s,"p_x":%s,"p_y":%s}',
+      cfg.key, run_json(), json_str(killer), json_str(tr(killer)), json_str(damage), json_str(tr(damage)),
+      self_hit and "true" or "false", num(x), num(y)),
+    tries = 0, next_at = 0, at = nil,
+  }
+  log("death noted: killer '" .. tostring(killer) .. "' (" .. tr(killer) .. "), damage '" .. tostring(damage) ..
+    "' (" .. tr(damage) .. ")" .. (self_hit and ", by yourself" or ""))
+end
+
+-- Pick up a death noted by the listener.
+local function check_death()
+  local ok, v = pcall(GlobalsGetValue, DEATH_KEY, "")
+  if not ok or not v or v == "" then return end
+  pcall(GlobalsSetValue, DEATH_KEY, "")
+  local killer, damage, self_hit, x, y = v:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)$")
+  if killer then note_death(killer, damage, self_hit == "1", x, y) end
+end
+
+-- Send the death waiting (retried a few times, never blocks the positions).
+local function pump_death()
+  if not death then return end
+  local t = now()
+  local file, resp = WORK .. "noita_kirja_out_death.json", WORK .. "noita_kirja_response_death.txt"
+  local function failed()
+    death.at = nil
+    death.tries = death.tries + 1
+    death.next_at = t + 10
+    if death.tries >= 5 then log("death not sent, given up"); death = nil end
+  end
+  if death.at then
+    local txt = ""
+    local f = io.open(resp, "r")
+    if f then txt = f:read("*a") or ""; f:close() end
+    if txt:match("^%s*%d+%s*$") then
+      log("death sent")
+      death = nil
+    elseif (txt ~= "" and txt:find("}")) or t - death.at > ANSWER_TIMEOUT then
+      if txt ~= "" then log("death not sent: " .. txt:sub(1, 160)) end
+      failed()
+    end
+    return
+  end
+  if t < death.next_at then return end
+  local url = cfg.url:gsub("/rpc/track$", "/rpc/track_death")
+  if post(url, death.body, file, resp) then death.at = t else failed() end
 end
 
 local ok_count, fail_count = 0, 0
@@ -277,11 +381,33 @@ function OnPlayerSpawned(player)
   if not tried then start() end
 end
 
+-- The game's own death event (backup for the listener).
+function OnPlayerDied(player)
+  if not ready then return end
+  local ok, err = pcall(function()
+    check_death()
+    if now() - last_death >= 10 then
+      local okk, k = pcall(StatsGetValue, "killed_by")
+      local x, y = EntityGetTransform(player)
+      note_death("", (okk and type(k) == "string") and k or "", false, x, y)
+    end
+    pump_death()
+  end)
+  if not ok and not reported.died then reported.died = true; log("death event error: " .. tostring(err)) end
+end
+
 function OnWorldPostUpdate()
   local frame = GameGetFrameNum()
   if frame % SAMPLE_FRAMES ~= 0 then return end
   if not tried and frame > 60 then start() end -- some multiplayer mods skip OnPlayerSpawned
   if not ready then return end
+  -- deaths: kept apart so a problem there never stops the map
+  local okd, errd = pcall(function()
+    watch_player()
+    check_death()
+    pump_death()
+  end)
+  if not okd and not reported.death then reported.death = true; log("death tracking error: " .. tostring(errd)) end
   local ok, err = pcall(function()
     check_responses()
     local x, y = current_position()

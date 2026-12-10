@@ -2,6 +2,7 @@
 import { zipSync, strToU8 } from 'fflate';
 import modXml from '../../mod/noita_kirja_tracker/mod.xml?raw';
 import initLua from '../../mod/noita_kirja_tracker/init.lua?raw';
+import deathLua from '../../mod/noita_kirja_tracker/files/death.lua?raw';
 import { SUPABASE_KEY, SUPABASE_URL } from './config';
 
 export function buildModZip(key: string, radius: number): Uint8Array {
@@ -25,6 +26,7 @@ open noita_kirja_log.txt and noita_kirja_response.txt.
     noita_kirja_tracker: {
       'mod.xml': strToU8(modXml),
       'init.lua': strToU8(initLua),
+      files: { 'death.lua': strToU8(deathLua) },
       'config.lua': strToU8(config),
       'README.txt': strToU8(readme),
     },
