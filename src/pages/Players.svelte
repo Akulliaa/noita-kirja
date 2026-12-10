@@ -10,6 +10,7 @@
   import { t, i18n, type Key } from '../lib/i18n.svelte';
   import { MAP_CELLS } from '../lib/mapMask';
   import { positions, startPositions, ageSeconds } from '../lib/positions.svelte';
+  import { readCount } from '../lib/reads.svelte';
   startPositions();
 
   startFog(); books.start(); notes.start(); glyphs.start(); pins.start(); startSecrets();
@@ -70,7 +71,8 @@
     {@const c = contrib(p.id)}
     {@const pts = points(c)}
     {@const r = rankOf(pts)}
-    {@const stats = { ...c, explored: (cells / MAP_CELLS) * 100, alchemyGoal: goal }}
+    {@const nread = readCount(p.id)}
+    {@const stats = { ...c, explored: (cells / MAP_CELLS) * 100, alchemyGoal: goal, read: nread }}
     <div class="card player" style:--c={p.color}>
       <div class="row top">
         <span class="avatar">{p.username.slice(0, 1).toUpperCase()}</span>
@@ -139,7 +141,7 @@
       </div>
       <div class="bar"><div style:width={`${(cells / maxCells) * 100}%`}></div></div>
       <div class="row muted small">
-        <span>📖 {t('players.books', { n: nb })}</span>
+        <span>📖 {t('players.books', { n: nb, r: nread })}</span>
         <span class="spacer"></span>
         <span>{t('admin.since')} {fmt(p.created_at)}</span>
       </div>

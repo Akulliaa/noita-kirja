@@ -71,6 +71,7 @@ export function rankOf(pts: number) {
 // ---------------------------------------------------------------------------
 export interface Stats extends Contrib {
   explored: number;  // % of the whole map
+  read: number;      // books read in the game (title only: no rank points, it's mostly automatic)
   days: number;      // distinct days with at least one contribution (can't be rushed)
   confirmed: number; // own notes an admin marked confirmed / done (needs someone else's approval)
   alchemyGoal: number; // possible alchemy score with the elements known so far
@@ -99,6 +100,10 @@ export const TITLES: Title[] = [
     { n: 1, name: { fr: 'Lecteur', en: 'Reader' } },
     { n: 5, name: { fr: 'Bibliothécaire', en: 'Librarian' } },
     { n: 15, name: { fr: 'Gardien des livres', en: 'Keeper of books' } } ] },
+  { id: 'bookworm', stat: 'read', icon: '📖', what: { fr: 'livres lus dans le jeu', en: 'books read in the game' }, tiers: [
+    { n: 3, name: { fr: 'Liseur', en: 'Page turner' } },
+    { n: 10, name: { fr: 'Rat de bibliothèque', en: 'Bookworm' } },
+    { n: 25, name: { fr: 'Dévoreur de grimoires', en: 'Devourer of grimoires' } } ] },
   { id: 'scribe', stat: 'notes', icon: '🪶', what: { fr: 'notes écrites', en: 'notes written' }, tiers: [
     { n: 3, name: { fr: 'Scribe', en: 'Scribe' } },
     { n: 10, name: { fr: 'Chroniqueur', en: 'Chronicler' } },

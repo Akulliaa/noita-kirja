@@ -18,6 +18,9 @@
   import { i18n } from '../lib/i18n.svelte';
   import { prefs, loadPrefs, setMapPrefs } from '../lib/prefs.svelte';
   import { displayQuest, questPlaces } from '../lib/quest';
+  import { runs, runGrids, startRuns } from '../lib/runs.svelte';
+  import { reads, readOf } from '../lib/reads.svelte';
+  import { countInMap, MAP_CELLS } from '../lib/mapMask';
 
   startFog(); pins.start(); books.start(); notes.start(); glyphs.start(); startPositions();
   let placeRuneId = $state<string | null>(null);
@@ -58,6 +61,32 @@
 
   const globalPlayers = $derived(members.filter((p) => p.role === 'admin' || includeReaders));
   const visible = $derived(singleId ? [singleId] : globalPlayers.filter((p) => !hiddenSet.has(p.id)).map((p) => p.id));
+
+  // ---------------- Current run only ----------------
+  // Shows what the tracker revealed since each shown player's run started; the rest of the
+  // explored map stays faded (pastAlpha, 0 = hidden).
+  const runOnly = $derived(prefs.value.map.runOnly);
+  const pastAlpha = $derived(prefs.value.map.pastAlpha);
+  $effect(() => { if (runOnly) startRuns(); });
+  const dateLoc = () => (i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
+  function since(iso: string) {
+    const d = new Date(iso);
+    const time = d.toLocaleTimeString(dateLoc(), { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString(dateLoc(), { day: 'numeric', month: 'short' })} ${time}`;
+  }
+  const runInfo = $derived.by(() => {
+    runs.version; // dependency (runGrids is not reactive)
+    if (!runOnly) return [];
+    return visible.filter((id) => runs.items[id]).map((id) => {
+      const p = people.get(id), start = runs.items[id].started_at, g = runGrids.get(id);
+      return {
+        id, name: p?.username ?? '?', color: p?.color ?? '#888',
+        since: since(start),
+        pct: ((g ? countInMap(g) : 0) / MAP_CELLS * 100).toLocaleString(i18n.lang, { maximumFractionDigits: 2 }),
+        books: Object.values(reads.by[id] ?? {}).filter((r) => Date.parse(r.read_at) >= Date.parse(start)).length,
+      };
+    });
+  });
 
   // ---------------- Tools ----------------
   let tool = $state<Tool>('pan');
@@ -177,24 +206,40 @@
   });
 
   // Fog + outlines whenever data or the visible set changes
+  // (in "current run" mode: the runs of the shown players, with their own outlines)
   let fitted = false;
   $effect(() => {
-    fog.version; // dependency
+    const only = runOnly;
+    if (only) runs.version; else fog.version; // dependency
     const vis = visible;
     const colors = Object.fromEntries(people.state.items.map((p) => [p.id, p.color]));
     if (!engine) return;
-    engine.union = unionOf(vis);
+    const src = only ? runGrids : grids;
+    engine.union = unionOf(vis, src);
     engine.unionVersion++;
     engine.outlines = vis
-      .filter((id) => grids.has(id))
-      .map((id) => ({ color: colors[id] ?? '#c8a44d', path: outlinePath(grids.get(id)!) }));
+      .filter((id) => src.has(id))
+      .map((id) => ({ color: colors[id] ?? '#c8a44d', path: outlinePath(src.get(id)!) }));
     engine.draw();
-    if (!fitted && fog.loaded && !untrack(() => route.query.has('x') || route.query.has('quest'))) {
+    if (!fitted && fog.loaded && (!only || runs.loaded) && !untrack(() => route.query.has('x') || route.query.has('quest'))) {
       fitted = true;
-      const b = boundsOf(engine.union, CELL);
+      const b = boundsOf(engine.union, CELL) ?? (only ? boundsOf(unionOf(vis), CELL) : null);
       if (b) engine.fit(b);
     }
   });
+
+  // The rest of the explored map, faded, in "current run" mode (only rebuilt when the map itself changes)
+  $effect(() => {
+    fog.version; // dependency
+    const vis = visible, only = runOnly;
+    if (!engine) return;
+    engine.dim = only ? unionOf(vis) : new Map();
+    engine.dimVersion++;
+    engine.draw();
+  });
+  $effect(() => { if (engine) { engine.dimAlpha = pastAlpha; engine.draw(); } });
+  // the brush edits the whole explored map: not offered while looking at a run
+  $effect(() => { if (runOnly && (tool === 'reveal' || tool === 'hide')) tool = 'pan'; });
 
   // Markers
   const TRAIL_LEN = 40;
@@ -218,8 +263,11 @@
       });
     }
     if (engine) engine.routes = routes;
+    // books already read (by the shown player, or by me on the global map) are faded
+    const reader = singleId ?? auth.profile?.id;
     if (showBooks) for (const b of books.state.items)
-      if (b.loc_x !== null && b.loc_y !== null) list.push({ id: b.id, x: b.loc_x, y: b.loc_y, icon: '📖', title: lt(b, 'title'), kind: 'book' });
+      if (b.loc_x !== null && b.loc_y !== null)
+        list.push({ id: b.id, x: b.loc_x, y: b.loc_y, icon: '📖', title: lt(b, 'title'), kind: 'book', dim: !!readOf(reader, b.id) });
     // live players (in the shown set, signal < 2 min)
     positions.now;
     const trails: { color: string; points: { x: number; y: number }[] }[] = [];
@@ -265,7 +313,7 @@
   function fitAll() {
     if (!engine) return;
     const b = boundsOf(engine.union, CELL);
-    if (b) engine.fit(b); else flash(t('map.nothing'));
+    if (b) engine.fit(b); else flash(t(runOnly ? 'map.run.nothing' : 'map.nothing'));
   }
   function setSingle(id: string | null) { go(id ? `/map?player=${id}` : '/map'); }
 </script>
@@ -316,10 +364,35 @@
     </div>
 
     <div class="block">
+      <label class="check" title={t('map.run.help')}>
+        <input type="checkbox" checked={runOnly} onchange={(e) => setMapPrefs({ runOnly: e.currentTarget.checked })} /> 🕒 {t('map.run.only')}
+      </label>
+      {#if runOnly}
+        <label for="pa">{t('map.run.past', { n: Math.round(pastAlpha * 100) })}</label>
+        <input id="pa" type="range" min="0" max="0.5" step="0.05" value={pastAlpha}
+          oninput={(e) => setMapPrefs({ pastAlpha: Number(e.currentTarget.value) })} />
+        {#if runs.error}
+          <p class="error small">{runs.error}</p>
+        {:else if runs.loaded}
+          {#each runInfo as r (r.id)}
+            <div class="runline small" title={t('map.run.detail')}>
+              <span class="swatch" style:background={r.color}></span>
+              <span><strong>{r.name}</strong> · {t('map.run.since', { when: r.since })} · {r.pct} %{#if r.books} · 📖 {r.books}{/if}</span>
+            </div>
+          {:else}
+            <p class="muted small">{t('map.run.none')}</p>
+          {/each}
+        {:else}
+          <p class="muted small">{t('common.loading')}</p>
+        {/if}
+      {/if}
+    </div>
+
+    <div class="block">
       <span class="lbl">{t('map.tools')}</span>
       <div class="tools">
         <button class:on={tool === 'pan'} onclick={() => (tool = 'pan')} title={t('map.tool.pan')}>🖐</button>
-        {#if canEdit(brushTarget)}
+        {#if canEdit(brushTarget) && !runOnly}
           <button class:on={tool === 'reveal'} onclick={() => (tool = 'reveal')} title={t('map.tool.reveal')}>🖌️</button>
           <button class:on={tool === 'hide'} onclick={() => (tool = 'hide')} title={t('map.tool.hide')}>🧽</button>
         {/if}
@@ -396,6 +469,7 @@
         </div>
       {:else if popup.m.kind === 'book'}
         <strong>📖 {popup.m.title}</strong>
+        {#if popup.m.dim}<span class="small readok">✓ {t('read.badge')}</span>{/if}
         <div class="row">
           <a class="btn small" href={`#/library/${popup.m.id}`}>{t('map.openBook')}</a>
           {#if isAdmin()}<button class="small" onclick={() => { placeBookId = popup!.m.id; placeRuneId = null; tool = 'place'; popup = null; }}>↔ {t('map.move')}</button>{/if}
@@ -457,6 +531,10 @@
   .check.sub { margin-top: 0.5rem; font-size: 0.9rem; color: var(--text-dim); }
   .swatch { width: 0.9rem; height: 0.9rem; border-radius: 2px; border: 1px solid rgba(255, 255, 255, 0.4); }
   .livedot { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: #7fd35a; box-shadow: 0 0 6px #7fd35a; }
+  .runline { display: flex; align-items: center; gap: 0.45rem; margin: 0.25rem 0; }
+  .runline .swatch { flex: none; }
+  .readok { color: #9fd27a; }
+  #pa { width: 100%; padding: 0; }
   .tools { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .tools button { padding: 0.35rem 0.55rem; font-size: 1.05rem; }
   .on { border-color: var(--gold-bright) !important; background: rgba(212, 175, 85, 0.3) !important; }

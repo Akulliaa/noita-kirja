@@ -62,6 +62,7 @@
 <section class="card">
   <h2>1. {t('trk.step1')}</h2>
   <p>{t('trk.step1text')}</p>
+  <p class="small notice">🆕 {t('trk.updated')}</p>
   <div class="row">
     <label for="rad" class="inline">{t('trk.radius')}</label>
     <select id="rad" bind:value={radius}>
@@ -112,6 +113,7 @@
   .inline { display: inline; margin: 0; }
   select { width: auto; }
   .small { font-size: 0.88rem; }
+  .notice { color: var(--gold-bright); }
   li { margin: 0.35rem 0; }
   code { background: rgba(0, 0, 0, 0.35); padding: 0.1em 0.35em; border-radius: 2px; }
 </style>

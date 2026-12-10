@@ -96,11 +96,11 @@ export function localApply(player: string, delta: FogGrid, hide: boolean) {
   fog.version++;
 }
 
-/** OR of several players' grids. */
-export function unionOf(players: string[]): FogGrid {
+/** OR of several players' grids (their explored maps, or another set such as their current runs). */
+export function unionOf(players: string[], from: Map<string, FogGrid> = grids): FogGrid {
   const out: FogGrid = new Map();
   for (const p of players) {
-    const g = grids.get(p);
+    const g = from.get(p);
     if (!g) continue;
     for (const [k, m] of g) {
       const cur = out.get(k);

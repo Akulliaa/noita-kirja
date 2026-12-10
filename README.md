@@ -39,6 +39,7 @@ Run each file of `supabase/migrations/` **in order** in Supabase → SQL Editor:
 | `008_user_prefs.sql` | private per-account preferences (players hidden on the global map, map layers) |
 | `009_secret_titles.sql` | hidden secret titles unlocked by the tracker (data stored encoded: no spoilers) |
 | `010_backfill_secrets.sql` | optional, one-time: secret titles from areas already explored before 009 (painted areas count too) |
+| `011_reads_and_runs.sql` | books read per player (auto by the tracker, button once the spot is explored) + "current run" map; new `track()` with an optional run id (re-download the mod) |
 
 Also: Authentication → Sign In / Providers → Email → turn **Confirm email** off.
 The first account created becomes admin.

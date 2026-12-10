@@ -44,6 +44,35 @@ local function say(msg)
   end)
 end
 
+local log_lines = 0
+local function log(msg)
+  if log_lines > 400 then return end -- keep the file small
+  log_lines = log_lines + 1
+  pcall(function()
+    local f = io.open(WORK .. "noita_kirja_log.txt", "a")
+    if f then f:write(os.date("%H:%M:%S ") .. msg .. "\n"); f:close() end
+  end)
+end
+
+-- Id of the current run, so the site can show "what I covered in this run".
+-- Stored in the run's own save: continuing a run keeps it, a new game gets a new one.
+local RUN_KEY = "noita_kirja_run_id"
+local run_logged = nil
+local function current_run()
+  local ok, id = pcall(GlobalsGetValue, RUN_KEY, "")
+  if not ok then return nil end
+  if not id or id == "" then
+    id = string.format("%d-%d", os.time(), math.floor((os.clock() * 1000) % 1000000))
+    pcall(GlobalsSetValue, RUN_KEY, id)
+    log("new run: " .. id)
+    run_logged = id
+  elseif run_logged ~= id then
+    log("continuing run: " .. id)
+    run_logged = id
+  end
+  return id
+end
+
 local function setup()
   tried = true
   local ok, c = pcall(dofile, DIR .. "config.lua")
@@ -113,8 +142,10 @@ local function send(pts)
   for i, p in ipairs(pts) do
     parts[i] = string.format("[%d,%d]", math.floor(p[1] + 0.5), math.floor(p[2] + 0.5))
   end
-  local body = string.format('{"p_key":"%s","p_points":[%s],"p_radius":%d}',
-    cfg.key, table.concat(parts, ","), tonumber(cfg.radius) or 200)
+  local run = current_run()
+  local run_json = (run and run:match("^[%w%-]+$")) and ('"' .. run .. '"') or "null"
+  local body = string.format('{"p_key":"%s","p_points":[%s],"p_radius":%d,"p_run":%s}',
+    cfg.key, table.concat(parts, ","), tonumber(cfg.radius) or 200, run_json)
 
   -- Several slots so a slow answer never collides with the next send.
   local slot = nil
@@ -189,18 +220,8 @@ end
 -- Entangled Worlds can leave player-like entities behind (other players = "ew_peer",
 -- dead / polymorphed copies = "ew_notplayer"...) that do not move with you.
 local NEAR_CAMERA = 500     -- world px
-local log_lines = 0
 local last_source = nil
 local last_detail_log = 0
-
-local function log(msg)
-  if log_lines > 400 then return end -- keep the file small
-  log_lines = log_lines + 1
-  pcall(function()
-    local f = io.open(WORK .. "noita_kirja_log.txt", "a")
-    if f then f:write(os.date("%H:%M:%S ") .. msg .. "\n"); f:close() end
-  end)
-end
 
 local function current_position()
   local okc, cx, cy = pcall(GameGetCameraPos)

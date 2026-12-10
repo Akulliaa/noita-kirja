@@ -10,10 +10,17 @@
   import { sound, toggleSound, toggleAmbient, initSound } from '../lib/sound.svelte';
   import { startTimeOfDay } from '../lib/timeOfDay.svelte';
   import { secrets, startSecrets } from '../lib/secrets.svelte';
+  import { reads, startReads } from '../lib/reads.svelte';
+  import { books } from '../lib/stores';
+  import { loadPrefs } from '../lib/prefs.svelte';
+  import { lt } from '../lib/loc';
 
   startTimeOfDay();
   initSound();
   startSecrets();
+  startReads(); books.start(); // books read by the tracker are announced on every page
+  $effect(() => { if (auth.profile?.id) loadPrefs(); });
+  const readToast = $derived(reads.toast ? books.get(reads.toast) : undefined);
 
   let { children }: { children: Snippet } = $props();
   let menuOpen = $state(false);
@@ -81,6 +88,13 @@
       aria-live="polite" onclick={() => (secrets.toast = null)}>
       <span class="sicon">{secrets.toast.icon}</span>
       <span><small>{t('fx.secretUnlocked')}</small><strong>{secrets.toast.name[i18n.lang]}</strong></span>
+    </a>
+  {/if}
+  {#if readToast}
+    <a class="secret-toast book-toast" class:above={!!secrets.toast} href={`#/library/${readToast.id}`}
+      aria-live="polite" onclick={() => (reads.toast = null)}>
+      <span class="sicon">📖</span>
+      <span><small>{t('read.toast')}</small><strong>{lt(readToast, 'title')}</strong></span>
     </a>
   {/if}
 
@@ -157,6 +171,10 @@
   .secret-toast span:last-child { display: grid; }
   .secret-toast small { color: #8fe9d4; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; }
   .secret-toast strong { font-family: var(--font-title); font-size: 1.15rem; }
+  .book-toast { color: #fff1cf; border-color: var(--gold); background: linear-gradient(135deg, rgba(40, 26, 10, 0.96), rgba(30, 14, 44, 0.96)); box-shadow: 0 0 22px rgba(255, 190, 80, 0.45); }
+  .book-toast small { color: var(--gold-bright); }
+  .book-toast .sicon { filter: drop-shadow(0 0 8px rgba(255, 190, 80, 0.8)); }
+  .book-toast.above { bottom: 6.2rem; }
   @keyframes secret-in { from { opacity: 0; transform: translateY(20px) scale(0.9); } }
   @media (prefers-reduced-motion: reduce) { .secret-toast { animation: none; } }
 

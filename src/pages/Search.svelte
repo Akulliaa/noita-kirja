@@ -7,6 +7,7 @@
   import { KIND_ICON } from '../lib/noteMeta';
   import MixtureFormula from '../components/MixtureFormula.svelte';
   import { lt } from '../lib/loc';
+  import { isBlurred } from '../lib/reads.svelte';
 
   notes.start(); books.start(); glyphs.start();
 
@@ -57,7 +58,7 @@
   {/if}
   {#if res.books.length}
     <section class="card"><h2>📚 {t('nav.library')}</h2>
-      <ul>{#each res.books as b (b.id)}<li><a href={`#/library/${b.id}`}><strong>{lt(b, 'title')}</strong></a><p class="muted snip">{snippet(lt(b, 'content'))}</p></li>{/each}</ul>
+      <ul>{#each res.books as b (b.id)}<li><a href={`#/library/${b.id}`}><strong>{lt(b, 'title')}</strong></a><p class="muted snip">{isBlurred(b) ? '🙈 ' + t('read.hiddenExcerpt') : snippet(lt(b, 'content'))}</p></li>{/each}</ul>
     </section>
   {/if}
   {#if res.glyphs.length}

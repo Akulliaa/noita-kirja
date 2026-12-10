@@ -42,6 +42,7 @@ export interface Marker {
   title: string;
   kind: 'pin' | 'book' | 'rune' | 'player' | 'quest'; // quest: icon = step number, color = badge color
   color?: string;
+  dim?: boolean; // drawn faded (e.g. a book already read)
 }
 export interface Outline { color: string; path: Path2D }
 export type Tool = 'pan' | 'reveal' | 'hide' | 'pin' | 'place';
@@ -61,9 +62,12 @@ export class MapEngine {
   private ctx: CanvasRenderingContext2D;
   private fogCanvas = document.createElement('canvas');
   private fctx = this.fogCanvas.getContext('2d')!;
+  private dimCanvas = document.createElement('canvas'); // black where never explored (dimmed mode)
+  private dctx = this.dimCanvas.getContext('2d')!;
   private parts: Part[] = [];
   private tiles = new Map<string, { img: HTMLImageElement; ok: boolean; used: number }>();
   private chunkCanvases = new Map<string, { ver: number; c: HTMLCanvasElement }>();
+  private dimCanvases = new Map<string, { ver: number; c: HTMLCanvasElement }>();
   private dpr = 1;
   private w = 0; private h = 0;
   private frame = 0;
@@ -73,6 +77,10 @@ export class MapEngine {
   cx = 0; cy = 0; scale = 0.05;
   union: FogGrid = new Map();
   unionVersion = 0;
+  /** Revealed areas shown faded behind the union (the rest of the explored map in "current run" mode). */
+  dim: FogGrid = new Map();
+  dimVersion = 0;
+  dimAlpha = 0.15; // 0 = not shown at all
   outlines: Outline[] = [];
   routes: { color: string; points: { x: number; y: number }[] }[] = []; // dashed lines (quest routes)
   trails: { color: string; points: { x: number; y: number }[] }[] = []; // recent path of live players, oldest first
@@ -232,8 +240,8 @@ export class MapEngine {
     this.w = r.width; this.h = r.height;
     this.canvas.width = Math.max(1, Math.round(r.width * this.dpr));
     this.canvas.height = Math.max(1, Math.round(r.height * this.dpr));
-    this.fogCanvas.width = this.canvas.width;
-    this.fogCanvas.height = this.canvas.height;
+    this.fogCanvas.width = this.dimCanvas.width = this.canvas.width;
+    this.fogCanvas.height = this.dimCanvas.height = this.canvas.height;
     this.draw();
   }
 
@@ -243,19 +251,9 @@ export class MapEngine {
     requestAnimationFrame(() => { this.queued = false; this.render(); });
   }
 
-  /** Is any cell of the union set inside this world rectangle (chunk precision)? */
+  /** Is anything shown (union, or the faded layer) inside this world rectangle (chunk precision)? */
   private revealedNear(x0: number, y0: number, x1: number, y1: number) {
-    const c0x = Math.floor(x0 / CHUNK_PX), c1x = Math.floor((x1 - 1) / CHUNK_PX);
-    const c0y = Math.floor(y0 / CHUNK_PX), c1y = Math.floor((y1 - 1) / CHUNK_PX);
-    if ((c1x - c0x + 1) * (c1y - c0y + 1) > this.union.size) {
-      for (const k of this.union.keys()) {
-        const [cx, cy] = k.split(',').map(Number);
-        if (cx >= c0x && cx <= c1x && cy >= c0y && cy <= c1y) return true;
-      }
-      return false;
-    }
-    for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) if (this.union.has(`${cx},${cy}`)) return true;
-    return false;
+    return hasChunkIn(this.union, x0, y0, x1, y1) || (this.dimAlpha > 0 && hasChunkIn(this.dim, x0, y0, x1, y1));
   }
 
   private tile(url: string) {
@@ -304,17 +302,30 @@ export class MapEngine {
     this.draw();
   }
 
-  private chunkCanvas(key: string, mask: Uint8Array) {
-    let c = this.chunkCanvases.get(key);
-    if (c && c.ver === this.unionVersion) return c.c;
+  private chunkCanvas(cache: Map<string, { ver: number; c: HTMLCanvasElement }>, ver: number, key: string, mask: Uint8Array) {
+    let c = cache.get(key);
+    if (c && c.ver === ver) return c.c;
     const canvas = c?.c ?? document.createElement('canvas');
     canvas.width = CHUNK; canvas.height = CHUNK;
     const g = canvas.getContext('2d')!;
     const img = g.createImageData(CHUNK, CHUNK);
     for (let i = 0; i < CHUNK * CHUNK; i++) if (mask[i >> 3] & (1 << (i & 7))) img.data[i * 4 + 3] = 255;
     g.putImageData(img, 0, 0);
-    this.chunkCanvases.set(key, { ver: this.unionVersion, c: canvas });
+    cache.set(key, { ver, c: canvas });
     return canvas;
+  }
+
+  /** Cut a grid's revealed cells out of a layer (its composite mode must be destination-out). */
+  private punch(g: CanvasRenderingContext2D, grid: FogGrid, cache: Map<string, { ver: number; c: HTMLCanvasElement }>, ver: number) {
+    const tl = this.toWorld(0, 0), br = this.toWorld(this.w, this.h);
+    const size = CHUNK_PX * this.scale;
+    for (const [k, m] of grid) {
+      const [cx, cy] = k.split(',').map(Number);
+      const x0 = cx * CHUNK_PX, y0 = cy * CHUNK_PX;
+      if (x0 > br.x || y0 > br.y || x0 + CHUNK_PX < tl.x || y0 + CHUNK_PX < tl.y) continue;
+      const p = this.toScreen(x0, y0);
+      g.drawImage(this.chunkCanvas(cache, ver, k, m), Math.floor(p.x), Math.floor(p.y), Math.ceil(size + 1), Math.ceil(size + 1));
+    }
   }
 
   private render() {
@@ -344,19 +355,31 @@ export class MapEngine {
     f.setTransform(dpr, 0, 0, dpr, 0, 0);
     f.globalCompositeOperation = 'source-over';
     f.clearRect(0, 0, this.w, this.h);
-    f.fillStyle = '#000';
-    f.fillRect(0, 0, this.w, this.h);
+    if (this.dimAlpha > 0 && this.dim.size) {
+      // faded layer: a slightly see-through veil everywhere, then full black where never explored.
+      // (Cut out on a separate layer so overlapping chunk edges don't show as lighter seams.)
+      f.fillStyle = `rgba(0, 0, 0, ${1 - this.dimAlpha})`;
+      f.fillRect(0, 0, this.w, this.h);
+      const d = this.dctx;
+      d.setTransform(dpr, 0, 0, dpr, 0, 0);
+      d.globalCompositeOperation = 'source-over';
+      d.clearRect(0, 0, this.w, this.h);
+      d.fillStyle = '#000';
+      d.fillRect(0, 0, this.w, this.h);
+      d.globalCompositeOperation = 'destination-out';
+      d.imageSmoothingEnabled = false;
+      this.punch(d, this.dim, this.dimCanvases, this.dimVersion);
+      d.globalCompositeOperation = 'source-over';
+      f.setTransform(1, 0, 0, 1, 0, 0);
+      f.drawImage(this.dimCanvas, 0, 0);
+      f.setTransform(dpr, 0, 0, dpr, 0, 0);
+    } else {
+      f.fillStyle = '#000';
+      f.fillRect(0, 0, this.w, this.h);
+    }
     f.globalCompositeOperation = 'destination-out';
     f.imageSmoothingEnabled = false;
-    const tl = this.toWorld(0, 0), br = this.toWorld(this.w, this.h);
-    for (const [k, m] of this.union) {
-      const [cx, cy] = k.split(',').map(Number);
-      const x0 = cx * CHUNK_PX, y0 = cy * CHUNK_PX;
-      if (x0 > br.x || y0 > br.y || x0 + CHUNK_PX < tl.x || y0 + CHUNK_PX < tl.y) continue;
-      const p = this.toScreen(x0, y0);
-      const size = CHUNK_PX * this.scale;
-      f.drawImage(this.chunkCanvas(k, m), Math.floor(p.x), Math.floor(p.y), Math.ceil(size + 1), Math.ceil(size + 1));
-    }
+    this.punch(f, this.union, this.chunkCanvases, this.unionVersion);
     f.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.fogCanvas, 0, 0);
@@ -457,6 +480,7 @@ export class MapEngine {
         }
         continue;
       }
+      if (m.dim) ctx.globalAlpha = 0.45;
       ctx.font = '22px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
       ctx.shadowColor = 'rgba(0,0,0,0.9)';
       ctx.shadowBlur = 6;
@@ -470,6 +494,7 @@ export class MapEngine {
         ctx.fillStyle = '#f0e2c0';
         ctx.fillText(m.title, p.x, p.y + 14);
       }
+      ctx.globalAlpha = 1;
     }
     // keep the focus ring pulsing, at ~15 fps: a full redraw (tiles + fog) every frame is costly
     if (this.focus && !this.pulseTimer) this.pulseTimer = setTimeout(() => { this.pulseTimer = 0; this.draw(); }, 66);
@@ -499,6 +524,22 @@ export class MapEngine {
 }
 
 // ---------------------------------------------------------------------------
+/** Does the grid have a chunk inside this world rectangle? */
+function hasChunkIn(grid: FogGrid, x0: number, y0: number, x1: number, y1: number) {
+  if (!grid.size) return false;
+  const c0x = Math.floor(x0 / CHUNK_PX), c1x = Math.floor((x1 - 1) / CHUNK_PX);
+  const c0y = Math.floor(y0 / CHUNK_PX), c1y = Math.floor((y1 - 1) / CHUNK_PX);
+  if ((c1x - c0x + 1) * (c1y - c0y + 1) > grid.size) {
+    for (const k of grid.keys()) {
+      const [cx, cy] = k.split(',').map(Number);
+      if (cx >= c0x && cx <= c1x && cy >= c0y && cy <= c1y) return true;
+    }
+    return false;
+  }
+  for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) if (grid.has(`${cx},${cy}`)) return true;
+  return false;
+}
+
 /** Outline of a grid's revealed area as a world-space path (merged edge runs). */
 export function outlinePath(grid: FogGrid): Path2D {
   const path = new Path2D();

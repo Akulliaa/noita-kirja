@@ -4,18 +4,49 @@
   import { personName } from '../../lib/live.svelte';
   import { isAdmin } from '../../lib/auth.svelte';
   import { go } from '../../lib/router.svelte';
-  import { t, i18n } from '../../lib/i18n.svelte';
+  import { t, i18n, type Key } from '../../lib/i18n.svelte';
   import Markdown from '../../components/Markdown.svelte';
   import MapLink from '../../components/MapLink.svelte';
   import { lt, untranslated } from '../../lib/loc';
   import { onMount } from 'svelte';
   import { sfx } from '../../lib/sound.svelte';
   import { buildSeries, seriesOf } from '../../lib/series';
+  import { myRead, isBlurred, spotExplored, setRead } from '../../lib/reads.svelte';
+  import { fog } from '../../lib/fogStore.svelte';
+  import { prefs, setLibraryPrefs } from '../../lib/prefs.svelte';
   let showOriginal = $state(false);
   const f = (field: string) => (book ? (showOriginal ? (book as any)[field] ?? '' : lt(book, field)) : '');
 
   let { id }: { id: string } = $props();
   const book = $derived(books.get(id));
+
+  // ---- Read in the game? ----
+  const mine = $derived(myRead(id));
+  let explored = $state<boolean | null>(null); // is the book's spot explored on my map?
+  $effect(() => {
+    const b = book;
+    fog.version; // check again when my map changes
+    explored = null;
+    if (!b || mine) return;
+    let alive = true;
+    // if the check fails (offline...), let the server decide
+    spotExplored(b).then((v) => { if (alive) explored = v; }, () => { if (alive) explored = true; });
+    return () => { alive = false; };
+  });
+  const why = $derived(!book || mine ? '' : book.loc_x === null ? t('read.noPlace') : explored === false ? t('read.needExplore') : '');
+  let busy = $state(false);
+  let readErr = $state('');
+  const ERR: Record<string, Key> = { 'place not explored yet': 'read.needExplore', 'book without a map position': 'read.noPlace' };
+  async function toggleRead(read: boolean) {
+    busy = true; readErr = '';
+    const e = await setRead(id, read);
+    busy = false;
+    if (e) readErr = ERR[e] ? t(ERR[e]) : e;
+    else if (read) sfx('stamp');
+  }
+  // "blur unread books": the text stays hidden until read, or until "show anyway"
+  let peek = $state<string | null>(null);
+  const blurred = $derived(!!book && isBlurred(book) && peek !== id);
 
   // Two-page spread: text on the left page, screenshots as illustrations on the right.
   const IMG = /!\[[^\]]*\]\([^)]*\)/g;
@@ -66,8 +97,8 @@
       <button class="turn" disabled={vol <= 1} onclick={() => openVolume(vol - 1)} title={t('lib.prevVol')}>◀</button>
       <div class="ribbon">
         {#each pages as p, i}
-          <button class="vol" class:cur={i + 1 === vol} class:missing={!p} onclick={() => openVolume(i + 1)}
-            title={p ? lt(p, 'title') : t('lib.missingVol', { n: i + 1 })}>{i + 1}</button>
+          <button class="vol" class:cur={i + 1 === vol} class:missing={!p} class:read={!!p && !!myRead(p.id)} onclick={() => openVolume(i + 1)}
+            title={p ? lt(p, 'title') + (myRead(p.id) ? ` · ✓ ${t('read.badge')}` : '') : t('lib.missingVol', { n: i + 1 })}>{i + 1}</button>
         {/each}
       </div>
       <button class="turn" disabled={vol >= pages.length} onclick={() => openVolume(vol + 1)} title={t('lib.nextVol')}>▶</button>
@@ -90,6 +121,19 @@
       <span class="spacer"></span>
       <span class="who">{t('lib.foundBy', { name: personName(book.found_by) })} · {fmt(book.created_at)}</span>
     </div>
+    <div class="row readrow">
+      {#if mine}
+        <span class="readok">✓ {t('read.on', { date: fmt(mine.read_at) })}{#if mine.how !== 'manual'} · {t(mine.how === 'auto' ? 'read.how.auto' : 'read.how.found')}{/if}</span>
+        <button class="small ghost" disabled={busy} onclick={() => toggleRead(false)} title={t('read.unmark')}>✕</button>
+      {:else}
+        <button class="small" disabled={busy || !!why || explored === null} onclick={() => toggleRead(true)} title={why}>📖 {t('read.mark')}</button>
+        {#if why}<span class="whynot">{why}</span>{/if}
+      {/if}
+      <span class="spacer"></span>
+      <label class="check blurpref"><input type="checkbox" checked={prefs.value.library.blurUnread}
+        onchange={(e) => setLibraryPrefs({ blurUnread: e.currentTarget.checked })} /> 🙈 {t('read.blurOption')}</label>
+    </div>
+    {#if readErr}<p class="error small">{readErr}</p>{/if}
     {#if isAdmin()}
       <div class="row actions">
         <a class="btn small" href={`#/library/${book.id}/edit`}>✏️ {t('alc.edit')}</a>
@@ -97,7 +141,13 @@
       </div>
     {/if}
     <div class="sep"></div>
-    <div class="text">
+    {#if blurred}
+      <div class="veil">
+        <p>🙈 {t('read.blurred')}</p>
+        <button class="small" onclick={() => (peek = id)}>{t('read.showAnyway')}</button>
+      </div>
+    {/if}
+    <div class="text" class:blurred>
       {#if book.lang !== i18n.lang}
         <p class="trline">
           {#if untranslated(book, 'content')}⏳ {t('tr.pending')}{:else}🌐 {t('tr.auto', { lang: book.lang.toUpperCase() })}{/if}
@@ -109,7 +159,7 @@
   </article>
   {#if pictures.length}
     <aside class="parchment page right">
-      <div class="illus"><Markdown source={pictures.join('\n\n')} /></div>
+      <div class="illus" class:blurred><Markdown source={pictures.join('\n\n')} /></div>
     </aside>
   {/if}
   </div>
@@ -148,6 +198,15 @@
   .vol { min-width: 2.1rem; padding: 0.2rem 0.45rem; font-size: 0.85rem; background: var(--parchment-2, #d9c49a); color: var(--ink); border: 1px solid var(--gold-dim); }
   .vol.missing { background: #111; color: #666; border-color: #333; }
   .vol.cur { outline: 2px solid var(--gold-bright); transform: translateY(-2px); font-weight: bold; }
+  .vol.read { box-shadow: inset 0 -3px 0 #5e8f3a; }
+  .readrow { gap: 0.5rem; margin-top: 0.6rem; font-size: 0.9rem; }
+  .readok { color: #3f6b22; font-weight: 600; }
+  .whynot { color: var(--ink-soft); font-style: italic; font-size: 0.85rem; }
+  .blurpref { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--ink-soft); font-size: 0.85rem; cursor: pointer; }
+  .blurpref input { width: auto; }
+  .blurred { filter: blur(7px); user-select: none; pointer-events: none; }
+  .veil { text-align: center; color: var(--ink-soft); font-style: italic; margin-bottom: 0.8rem; }
+  .veil p { margin: 0 0 0.4rem; }
   .turn { font-size: 1.1rem; padding: 0.3rem 0.8rem; }
   .blankpage {
     max-width: 900px; min-height: 60vh; margin: 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;

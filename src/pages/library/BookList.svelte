@@ -8,10 +8,14 @@
   import MapLink from '../../components/MapLink.svelte';
   import { lt } from '../../lib/loc';
   import { buildSeries, seriesOf } from '../../lib/series';
+  import { myRead, isBlurred, readCount } from '../../lib/reads.svelte';
+  import { auth } from '../../lib/auth.svelte';
+  import { prefs, setLibraryPrefs } from '../../lib/prefs.svelte';
 
   let search = $state('');
   let tag = $state('');
   let located = $state<'all' | 'yes' | 'no'>('all');
+  let readF = $state<'all' | 'read' | 'unread'>('all');
 
   const allTags = $derived([...new Set(books.state.items.flatMap((b) => b.tags))].sort());
   const list = $derived.by(() => {
@@ -19,6 +23,7 @@
     return books.state.items.filter((b) =>
       (!tag || b.tags.includes(tag)) &&
       (located === 'all' || (located === 'yes') === (b.loc_x !== null)) &&
+      (readF === 'all' || (readF === 'read') === !!myRead(b.id)) &&
       (!q || [b.title, b.content, b.loc_label ?? '', b.title_tr ?? '', b.content_tr ?? '', b.loc_label_tr ?? '', b.tags.join(' ')].join(' ').toLowerCase().includes(q)));
   });
   const allSeries = $derived(buildSeries(books.state.items));
@@ -38,10 +43,23 @@
     <option value="yes">📍 {t('lib.located')}</option>
     <option value="no">❔ {t('lib.notLocated')}</option>
   </select>
+  <select bind:value={readF}>
+    <option value="all">{t('read.filter.all')}</option>
+    <option value="read">✓ {t('read.filter.read')}</option>
+    <option value="unread">📕 {t('read.filter.unread')}</option>
+  </select>
   <select bind:value={tag}>
     <option value="">{t('notes.anyTag')}</option>
     {#each allTags as tg}<option value={tg}>#{tg}</option>{/each}
   </select>
+</div>
+<div class="row prefsrow">
+  {#if auth.profile && books.state.items.length}
+    <span class="muted small">📖 {t('read.count', { n: readCount(auth.profile.id), total: books.state.items.length })}</span>
+  {/if}
+  <span class="spacer"></span>
+  <label class="check small"><input type="checkbox" checked={prefs.value.library.blurUnread}
+    onchange={(e) => setLibraryPrefs({ blurUnread: e.currentTarget.checked })} /> 🙈 {t('read.blurOption')}</label>
 </div>
 
 {#if books.state.error}<p class="error">{books.state.error}</p>{/if}
@@ -57,8 +75,12 @@
       <div class="book" onclick={() => go(`/library/${b.id}`)}>
         <div class="spine"></div>
         <div class="body">
-          <h3>{lt(b, 'title')}{#if ser}<span class="volbadge" title={t('lib.volume', { n: ser.volume })}>📖 {ser.volume}/{ser.series.pages.length}</span>{/if}</h3>
-          <p class="ex">{excerpt(lt(b, 'content'), 150) || '…'}</p>
+          <h3>{lt(b, 'title')}{#if ser}<span class="volbadge" title={t('lib.volume', { n: ser.volume })}>📖 {ser.volume}/{ser.series.pages.length}</span>{/if}{#if myRead(b.id)}<span class="readbadge" title={t('read.badge')}>✓</span>{/if}</h3>
+          {#if isBlurred(b)}
+            <p class="ex hidden">🙈 {t('read.hiddenExcerpt')}</p>
+          {:else}
+            <p class="ex">{excerpt(lt(b, 'content'), 150) || '…'}</p>
+          {/if}
           <div class="row foot">
             <MapLink x={b.loc_x} y={b.loc_y} label={lt(b, 'loc_label')} book={b.id} />
             {#each b.tags as tg}<span class="tag">#{tg}</span>{/each}
@@ -73,8 +95,14 @@
 <style>
   .head h1 { margin: 0; }
   .primary-link { background: linear-gradient(180deg, var(--gold-bright), var(--gold)); color: var(--ink); }
-  .filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0.6rem; margin: 1rem 0; }
+  .filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 0.6rem; margin: 1rem 0 0.4rem; }
   @media (max-width: 700px) { .filters { grid-template-columns: 1fr; } }
+  .prefsrow { margin-bottom: 1rem; gap: 0.5rem; }
+  .check { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; color: var(--text-dim); }
+  .check input { width: auto; }
+  .small { font-size: 0.88rem; }
+  .readbadge { margin-left: 0.45rem; font-size: 0.85rem; color: #3f6b22; }
+  .ex.hidden { font-style: normal; opacity: 0.75; }
   .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
   .book {
     display: flex; cursor: pointer; border-radius: 2px; overflow: hidden;

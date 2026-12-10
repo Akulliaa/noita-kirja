@@ -10,22 +10,37 @@ export interface MapPrefs {
   showBooks: boolean;
   showRunes: boolean;
   showQuests: boolean;
+  runOnly: boolean;       // show only what was covered in the current run
+  pastAlpha: number;      // brightness of the rest of the explored map in that mode (0 = hidden)
 }
-export interface Prefs { map: MapPrefs }
+export interface LibraryPrefs {
+  blurUnread: boolean;    // blur the books I haven't read in the game yet
+}
+export interface Prefs { map: MapPrefs; library: LibraryPrefs }
 
-const DEFAULTS: Prefs = { map: { hidden: [], includeReaders: false, showPins: true, showBooks: true, showRunes: true, showQuests: true } };
+const DEFAULTS: Prefs = {
+  map: { hidden: [], includeReaders: false, showPins: true, showBooks: true, showRunes: true, showQuests: true, runOnly: false, pastAlpha: 0.15 },
+  library: { blurUnread: false },
+};
+
+const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
 
 function merge(raw: any): Prefs {
   const m = raw?.map ?? {};
+  const l = raw?.library ?? {};
+  const D = DEFAULTS.map;
   return {
     map: {
       hidden: Array.isArray(m.hidden) ? m.hidden.filter((x: unknown) => typeof x === 'string') : [],
-      includeReaders: typeof m.includeReaders === 'boolean' ? m.includeReaders : DEFAULTS.map.includeReaders,
-      showPins: typeof m.showPins === 'boolean' ? m.showPins : DEFAULTS.map.showPins,
-      showBooks: typeof m.showBooks === 'boolean' ? m.showBooks : DEFAULTS.map.showBooks,
-      showRunes: typeof m.showRunes === 'boolean' ? m.showRunes : DEFAULTS.map.showRunes,
-      showQuests: typeof m.showQuests === 'boolean' ? m.showQuests : DEFAULTS.map.showQuests,
+      includeReaders: bool(m.includeReaders, D.includeReaders),
+      showPins: bool(m.showPins, D.showPins),
+      showBooks: bool(m.showBooks, D.showBooks),
+      showRunes: bool(m.showRunes, D.showRunes),
+      showQuests: bool(m.showQuests, D.showQuests),
+      runOnly: bool(m.runOnly, D.runOnly),
+      pastAlpha: typeof m.pastAlpha === 'number' && m.pastAlpha >= 0 && m.pastAlpha <= 1 ? m.pastAlpha : D.pastAlpha,
     },
+    library: { blurUnread: bool(l.blurUnread, DEFAULTS.library.blurUnread) },
   };
 }
 
@@ -51,9 +66,8 @@ export async function loadPrefs() {
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-/** Change the map preferences and save them (debounced). */
-export function setMapPrefs(patch: Partial<MapPrefs>) {
-  prefs.value.map = { ...prefs.value.map, ...patch };
+/** Save the preferences locally at once, and to the account a moment later (debounced). */
+function save() {
   const uid = auth.profile?.id;
   if (!uid) return;
   const snapshot = JSON.parse(JSON.stringify(prefs.value));
@@ -63,4 +77,16 @@ export function setMapPrefs(patch: Partial<MapPrefs>) {
     timer = null;
     supabase.from('user_prefs').upsert({ user_id: uid, prefs: snapshot, updated_at: new Date().toISOString() }).then(() => {});
   }, 600);
+}
+
+/** Change the map preferences and save them. */
+export function setMapPrefs(patch: Partial<MapPrefs>) {
+  prefs.value.map = { ...prefs.value.map, ...patch };
+  save();
+}
+
+/** Change the library preferences and save them. */
+export function setLibraryPrefs(patch: Partial<LibraryPrefs>) {
+  prefs.value.library = { ...prefs.value.library, ...patch };
+  save();
 }
