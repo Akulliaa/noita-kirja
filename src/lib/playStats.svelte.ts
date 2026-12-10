@@ -133,6 +133,7 @@ export function summaryOf(player: string, now = Date.now()): Summary {
 /** 4380 -> "1 h 13 min", 300 -> "5 min". */
 export function duration(s: number | null): string {
   if (s == null) return '—';
+  if (s <= 0) return '0 min';
   const m = Math.round(s / 60);
   if (m < 1) return t('time.lessMin');
   const h = Math.floor(m / 60), mm = m % 60;

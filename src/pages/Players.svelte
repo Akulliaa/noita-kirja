@@ -11,9 +11,22 @@
   import { MAP_CELLS } from '../lib/mapMask';
   import { positions, startPositions, ageSeconds } from '../lib/positions.svelte';
   import { readCount } from '../lib/reads.svelte';
-  import { playStats, loadPlayStats, summaryOf, duration, percent } from '../lib/playStats.svelte';
+  import { playStats, loadPlayStats, summaryOf, duration, percent, type WeekData } from '../lib/playStats.svelte';
+  import { loadAll, trophiesOf, trophyIcon, trophyName, weekName, type Trophy, type TrophyId } from '../lib/weekly.svelte';
   startPositions();
   loadPlayStats(); // fresh numbers on each visit
+
+  // weekly trophies (computed from everything recorded since the beginning)
+  let allData = $state<WeekData | null>(null);
+  loadAll().then((d) => (allData = d)).catch(() => {});
+  const trophies = $derived(allData ? trophiesOf(allData) : null);
+  /** A player's trophies grouped by award, most won first. */
+  function trophyGroups(list: Trophy[] | undefined) {
+    const m = new Map<TrophyId, Date[]>();
+    for (const tr of list ?? []) (m.get(tr.id) ?? m.set(tr.id, []).get(tr.id)!).push(tr.week);
+    return [...m].map(([id, weeks]) => ({ id, weeks: weeks.sort((a, b) => b.getTime() - a.getTime()) }))
+      .sort((a, b) => b.weeks.length - a.weeks.length);
+  }
 
   startFog(); books.start(); notes.start(); glyphs.start(); pins.start(); startSecrets();
 
@@ -137,6 +150,23 @@
         </div>
       {/if}
 
+      <!-- weekly trophies: first place in a category of the weekly recap -->
+      {#if trophies?.get(p.id)?.length}
+        {@const groups = trophyGroups(trophies.get(p.id))}
+        <div class="trophies">
+          <span class="muted small" title={t('trophy.help')}>🏆 {t('trophy.title', { n: trophies.get(p.id)!.length })}</span>
+          <div class="titles">
+            {#each groups as g (g.id)}
+              <span class="title trophy" title={`${trophyName(g.id)} — ${g.weeks.map(weekName).join(', ')}`}>
+                <span class="ticon">{trophyIcon(g.id)}</span>
+                <span class="tname">{trophyName(g.id)}</span>
+                {#if g.weeks.length > 1}<b class="times">×{g.weeks.length}</b>{/if}
+              </span>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
       <div class="stat">
         <span>{t('players.explored')}</span>
         <strong>{pct(cells)} %</strong>
@@ -223,6 +253,12 @@
     box-shadow: 0 0 10px rgba(63, 208, 176, 0.45); text-shadow: 0 0 6px rgba(63, 208, 176, 0.7);
   }
   .title.hidden { font-style: italic; }
+  .trophies { display: grid; gap: 0.3rem; }
+  .title.trophy {
+    color: #fff1cf; border-color: var(--gold); background: linear-gradient(90deg, rgba(255, 190, 80, 0.22), rgba(255, 190, 80, 0.05));
+    box-shadow: 0 0 8px rgba(255, 190, 80, 0.3);
+  }
+  .times { color: var(--gold-bright); font-family: var(--font-title); }
   .pips { display: inline-flex; gap: 2px; }
   .pips i { width: 5px; height: 5px; background: rgba(255, 255, 255, 0.15); }
   .pips i.on { background: currentColor; }

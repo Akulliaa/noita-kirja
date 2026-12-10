@@ -102,6 +102,7 @@
     </ul>
   </section>
 {/if}
+<div class="fab-space" aria-hidden="true"></div>
 
 <style>
   .hero {
@@ -159,4 +160,5 @@
     50% { box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.1), 0 0 34px rgba(180, 108, 255, 0.75), 0 8px 24px rgba(0, 0, 0, 0.6); }
   }
   @media (max-width: 600px) { .recap-fab .lbl { display: none; } .recap-fab { padding: 0.6rem 0.75rem; } }
+  .fab-space { height: 4.5rem; } /* so the end of the page can scroll above the button */
 </style>

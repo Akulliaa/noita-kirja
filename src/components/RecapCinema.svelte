@@ -1,39 +1,48 @@
 <script lang="ts">
   // The weekly recap as a short film: the site darkens, letterbox bars slide in, and each
-  // award gets its own scene (icon, title, winner, count-up, runners-up). Ends on a hall of fame.
-  // Click / → next, ← back, Space pause, Esc close. Pauses by itself while the tab is hidden.
+  // award gets its own scene (icon, title, winner, count-up, runners-up), then "your week",
+  // then a hall of fame with a tab for all-time leaders.
+  // Click / → next, ← back, Space pause, Esc close, click the progress bar to jump.
+  // Pauses by itself while the tab is hidden.
   import { onMount, untrack } from 'svelte';
   import { t, i18n, type Key } from '../lib/i18n.svelte';
+  import { auth } from '../lib/auth.svelte';
   import { people, personName, personColor } from '../lib/live.svelte';
   import { books } from '../lib/stores';
   import { reads } from '../lib/reads.svelte';
   import { weekStart, loadWeek, duration, type WeekData } from '../lib/playStats.svelte';
   import {
-    cinema, closeRecap, hasActivity, playerWeeks, ranking, nemesisOf, fmtStat, counted, AWARDS, STATS,
-    type Award, type Ranked, type Nemesis, type PlayerWeek, type Stat,
+    cinema, closeRecap, hasActivity, playerWeeks, zeroWeeks, ranking, awardsOf, duos, deltaOf, totalsOf, ordinal,
+    fmtStat, counted, loadAll, firstDate, AWARDS, ALL_FROM, allTo, DUO_COLOR, NEMESIS_COLOR,
+    type Award, type Entry, type Duo, type Delta, type PlayerWeek, type Stat,
   } from '../lib/weekly.svelte';
   import { sfx } from '../lib/sound.svelte';
   import CountUp from './CountUp.svelte';
 
+  type YouItem = { award: Award; v: number; rank: number; of: number; win: boolean; delta: Delta | null };
   type Slide =
     | { kind: 'intro' }
-    | { kind: 'award'; award: Award; winners: Ranked[]; rest: Ranked[] }
-    | { kind: 'nemesis'; nem: Nemesis }
+    | Entry
+    | { kind: 'you'; id: string; items: YouItem[]; partner: Duo | null; wins: number }
     | { kind: 'final' }
     | { kind: 'empty' };
 
   /** How long each kind of scene stays (ms); 0 = until the viewer moves on. */
-  const DUR: Record<Slide['kind'], number> = { intro: 5500, award: 6500, nemesis: 7000, final: 0, empty: 0 };
-  const NEMESIS_COLOR = '#ff3b30';
+  const DUR: Record<Slide['kind'], number> = { intro: 5500, award: 6500, duo: 6500, nemesis: 7000, you: 10000, final: 0, empty: 0 };
 
   let offset = $state(0);
   let data = $state<WeekData | null>(null);
+  let prevData = $state<WeekData | null>(null); // the week before (comparisons)
+  let all = $state<WeekData | null>(null);      // since the beginning (all-time tab)
   let failed = $state(false);
   let rows = $state<PlayerWeek[]>([]);
+  let prevRows = $state<PlayerWeek[] | null>(null);
   let slides = $state<Slide[]>([]);
   let index = $state(0);
   let paused = $state(false);
   let closing = $state(false);
+  let hallMode = $state<'week' | 'all'>('week');
+  let quiet = $state(false);                    // nobody played: everyone shown at zero
   let root: HTMLDivElement;
 
   const from = $derived(weekStart(offset));
@@ -43,21 +52,38 @@
   const accent = $derived(
     !slide || slide.kind === 'intro' || slide.kind === 'empty' ? '#b46cff'
       : slide.kind === 'award' ? slide.award.color
-      : slide.kind === 'nemesis' ? NEMESIS_COLOR : '#ffd97a');
+      : slide.kind === 'duo' ? DUO_COLOR
+      : slide.kind === 'nemesis' ? NEMESIS_COLOR
+      : slide.kind === 'you' ? personColor(slide.id) : '#ffd97a');
 
-  const day = (d: Date) => d.toLocaleDateString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB', { day: 'numeric', month: 'long' });
+  const lang = () => (i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
+  const day = (d: Date) => d.toLocaleDateString(lang(), { day: 'numeric', month: 'long' });
   const range = $derived(`${day(from)} – ${day(new Date(to.getTime() - 12 * 3600e3))}`);
   const weekLabel = $derived(offset === 0 ? t('recap.thisWeek') : offset === -1 ? t('recap.lastWeek') : '');
 
-  const total = $derived(Object.fromEntries(STATS.map((s) => [s, rows.reduce((a, r) => a + r[s], 0)])) as Record<Stat, number>);
-  const chips = $derived(
-    (['played', 'kills', 'gold', 'deaths', 'found', 'read'] as const)
-      .filter((s) => total[s] > 0)
-      .map((s) => `${AWARDS.find((a) => a.id === s)!.icon} ${fmtStat(s, total[s])}`));
+  const total = $derived(totalsOf(rows));
+  const prevTotal = $derived(prevRows ? totalsOf(prevRows) : null);
+  const weekEntries = $derived(slides.filter((s): s is Entry => s.kind === 'award' || s.kind === 'duo' || s.kind === 'nemesis'));
+
+  // all time (loaded in the background; the tab stays off until it's there)
+  const allRows = $derived(all ? playerWeeks(all, ALL_FROM, allTo()) : []);
+  const allEntries = $derived(all ? awardsOf(allRows, all) : []);
+  const sinceLabel = $derived.by(() => {
+    const f = all ? firstDate(all) : null;
+    return f ? t('cine.since', { date: f.toLocaleDateString(lang(), { day: 'numeric', month: 'long', year: 'numeric' }) }) : '';
+  });
+
+  const CHIP_STATS = ['played', 'kills', 'gold', 'deaths', 'found', 'read'] as const;
+  const chipsOf = (tot: Record<Stat, number>, before: Record<Stat, number> | null) =>
+    CHIP_STATS.filter((s) => tot[s] > 0).map((s) => ({
+      text: `${AWARDS.find((a) => a.id === s)!.icon} ${fmtStat(s, tot[s])}`,
+      delta: before ? deltaOf(s, tot[s], before[s]) : null,
+    }));
+  const hallChips = $derived(hallMode === 'week' ? chipsOf(total, prevTotal) : chipsOf(totalsOf(allRows), null));
 
   const initial = (id: string) => personName(id).slice(0, 1).toUpperCase();
   const medal = (rank: number) => (rank === 2 ? '🥈' : rank === 3 ? '🥉' : `${rank}.`);
-  const names = (list: { id: string }[]) => list.map((w) => personName(w.id)).join(' & ');
+  const duoValue = (v: number) => t('cine.v.duo', { d: duration(v) });
 
   // Embers drifting up in the color of the scene (random once).
   const SPARKS = Array.from({ length: 34 }, () => ({
@@ -65,17 +91,29 @@
     size: Math.random() < 0.75 ? 3 : 5, drift: (Math.random() - 0.5) * 140,
   }));
 
-  function build(list: PlayerWeek[], d: WeekData): Slide[] {
+  /** quiet = nobody played: every member is shown at zero in every category. */
+  function build(list: PlayerWeek[], d: WeekData, before: PlayerWeek[] | null, quiet: boolean): Slide[] {
     if (!list.length) return [{ kind: 'empty' }];
-    const out: Slide[] = [{ kind: 'intro' }];
-    for (const award of AWARDS) {
-      const r = ranking(list, award.id);
-      if (!r.length) continue;
-      out.push({ kind: 'award', award, winners: r.filter((x) => x.rank === 1), rest: r.filter((x) => x.rank > 1).slice(0, 4) });
-      if (award.id === 'deaths') {
-        const nem = nemesisOf(d, list);
-        if (nem) out.push({ kind: 'nemesis', nem });
-      }
+    const entries = awardsOf(list, d, quiet);
+    const out: Slide[] = [{ kind: 'intro' }, ...entries];
+
+    // the viewer's own week (when they played, or everything at zero in a quiet week)
+    const me = auth.profile?.id;
+    const mine = list.find((r) => r.id === me);
+    if (me && mine && (quiet || AWARDS.some((a) => mine[a.id] > 0))) {
+      const old = before?.find((r) => r.id === me);
+      const items = AWARDS.filter((a) => quiet || mine[a.id] > 0).map((a) => {
+        const r = ranking(list, a.id);
+        const x = r.find((y) => y.id === me);
+        return {
+          award: a, v: mine[a.id], rank: x?.rank ?? 0, of: r.length, win: x?.rank === 1,
+          delta: deltaOf(a.id, mine[a.id], before ? (old?.[a.id] ?? 0) : undefined),
+        };
+      });
+      const partner = duos(d, list).find((p) => p.a === me || p.b === me) ?? null;
+      const wins = quiet ? 0 : entries.filter((e) => (e.kind === 'award' && e.winners.some((w) => w.id === me))
+        || (e.kind === 'duo' && (e.duo.a === me || e.duo.b === me))).length;
+      out.push({ kind: 'you', id: me, items, partner, wins });
     }
     out.push({ kind: 'final' });
     return out;
@@ -102,7 +140,8 @@
     for (const c of cues) clearTimeout(c);
     cues = [];
     const k = slides[i].kind;
-    if (k === 'award' || k === 'nemesis') { sfx('whoosh'); cues.push(setTimeout(() => sfx('stamp'), 1050)); }
+    if (k === 'award' || k === 'duo' || k === 'nemesis') { sfx('whoosh'); cues.push(setTimeout(() => sfx('stamp'), 1050)); }
+    else if (k === 'you') sfx('whoosh');
     else if (k === 'final') sfx('fanfare');
     else if (k === 'intro') sfx('chime');
   }
@@ -114,7 +153,7 @@
     paused = p;
     if (p) stopTimer(); else runTimer();
   }
-  function replay() { paused = false; show(0); }
+  function replay() { paused = false; hallMode = 'week'; show(0); }
   function close() {
     if (closing) return;
     closing = true;
@@ -126,8 +165,11 @@
   $effect(() => {
     if (slides.length || !data || !people.state.loaded || !books.state.loaded || !reads.loaded) return;
     untrack(() => {
-      rows = playerWeeks(data!, from, to);
-      slides = build(rows, data!);
+      const list = playerWeeks(data!, from, to);
+      quiet = !list.length;
+      rows = quiet ? zeroWeeks() : list;
+      prevRows = prevData ? playerWeeks(prevData, weekStart(offset - 1), from) : null;
+      slides = build(rows, data!, prevRows, quiet);
       show(0);
     });
   });
@@ -159,11 +201,13 @@
           const before = await loadWeek(weekStart(-1), weekStart(0));
           if (hasActivity(before)) { off = -1; d = before; }
         }
-        if (alive) { offset = off; data = d; }
+        const p = await loadWeek(weekStart(off - 1), weekStart(off)).catch(() => null);
+        if (alive) { offset = off; prevData = p; data = d; }
       } catch {
         if (alive) failed = true;
       }
     })();
+    loadAll().then((a) => { if (alive) all = a; }).catch(() => {});
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const focused = document.activeElement as HTMLElement | null;
@@ -182,6 +226,37 @@
   });
 </script>
 
+{#snippet hall(entries: Entry[])}
+  <div class="fame">
+    {#each entries as e, i}
+      {#if e.kind === 'award'}
+        <div class="fcard" style:--a={e.award.color} style:--d="{400 + i * 70}ms">
+          <span class="ficon">{e.award.icon}</span>
+          <span class="ft">{t(`cine.cat.${e.award.id}` as Key)}</span>
+          <strong>
+            {#each e.winners as w, j (w.id)}{#if j}{' & '}{/if}<span style:color={personColor(w.id)}>{personName(w.id)}</span>{/each}
+          </strong>
+          <em>{fmtStat(e.award.id, e.winners[0].v)}</em>
+        </div>
+      {:else if e.kind === 'duo'}
+        <div class="fcard" style:--a={DUO_COLOR} style:--d="{400 + i * 70}ms">
+          <span class="ficon">🤝</span>
+          <span class="ft">{t('cine.cat.duo')}</span>
+          <strong><span style:color={personColor(e.duo.a)}>{personName(e.duo.a)}</span>{' & '}<span style:color={personColor(e.duo.b)}>{personName(e.duo.b)}</span></strong>
+          <em>{duoValue(e.duo.v)}</em>
+        </div>
+      {:else}
+        <div class="fcard" style:--a={NEMESIS_COLOR} style:--d="{400 + i * 70}ms">
+          <span class="ficon">👹</span>
+          <span class="ft">{t('cine.cat.nemesis')}</span>
+          <strong class="foe">{e.nem.label}</strong>
+          <em>{counted('cine.v.nemesis', e.nem.n)}</em>
+        </div>
+      {/if}
+    {/each}
+  </div>
+{/snippet}
+
 <div class="cine" class:closing class:paused role="dialog" aria-modal="true" aria-label={t('cine.aria')}
   tabindex="-1" bind:this={root} style:--accent={accent}>
   <div class="glow" aria-hidden="true"></div>
@@ -194,10 +269,10 @@
   <div class="bar top">
     <div class="progress">
       {#each slides as s, i}
-        <span class="seg" class:done={i < index}>
+        <button class="seg" class:done={i < index} onclick={() => show(i)} title={t('cine.goto', { n: i + 1 })} aria-label={t('cine.goto', { n: i + 1 })}>
           <i class:run={i === index && DUR[s.kind] > 0} class:full={i === index && DUR[s.kind] === 0}
             style:animation-duration="{DUR[s.kind]}ms"></i>
-        </span>
+        </button>
       {/each}
     </div>
   </div>
@@ -217,7 +292,7 @@
             <p class="kicker">✦ {t('cine.presents')} ✦</p>
             <h1 class="big">{t('cine.intro')}</h1>
             <p class="range">{#if weekLabel}{weekLabel} · {/if}{range}</p>
-            <p class="sub">{t('cine.introLine', { n: rows.length, s: rows.length > 1 ? 's' : '', time: duration(total.played) })}</p>
+            <p class="sub">{quiet ? t('cine.quiet') : t('cine.introLine', { n: rows.length, s: rows.length > 1 ? 's' : '', time: duration(total.played) })}</p>
             <div class="cast">
               {#each rows as r, i (r.id)}
                 <span class="who" style:--c={personColor(r.id)} style:--d="{1700 + i * 140}ms"><span class="av">{initial(r.id)}</span>{personName(r.id)}</span>
@@ -247,6 +322,51 @@
               </ol>
             {/if}
 
+          {:else if slide.kind === 'duo'}
+            {@const duo = slide.duo}
+            <div class="icon">🤝</div>
+            <h2 class="title">{t('cine.cat.duo')}</h2>
+            <p class="sub">{t('cine.sub.duo')}</p>
+            <div class="winners">
+              <div class="rays" aria-hidden="true"></div>
+              <span class="who" style:--c={personColor(duo.a)}><span class="av">{initial(duo.a)}</span>{personName(duo.a)}</span>
+              <span class="amp">&</span>
+              <span class="who" style:--c={personColor(duo.b)}><span class="av">{initial(duo.b)}</span>{personName(duo.b)}</span>
+            </div>
+            <div class="value"><CountUp value={duo.v} format={duoValue} delay={1300} /></div>
+            {#if slide.rest.length}
+              <ol class="rest">
+                {#each slide.rest as p, i (p.a + p.b)}
+                  <li style:--d="{2300 + i * 170}ms">
+                    <span class="nm" style:--c={personColor(p.a)}>{personName(p.a)}</span>&<span class="nm" style:--c={personColor(p.b)}>{personName(p.b)}</span><em>{duration(p.v)}</em>
+                  </li>
+                {/each}
+              </ol>
+            {/if}
+
+          {:else if slide.kind === 'you'}
+            {@const me = slide.id}
+            <div class="icon"><span class="av big-av" style:--c={personColor(me)}>{initial(me)}</span></div>
+            <h2 class="title">{t('cine.you')}</h2>
+            <p class="sub">{t('cine.youSub')}</p>
+            <div class="mine">
+              {#each slide.items as it, i (it.award.id)}
+                <div class="mcard" class:win={it.win} style:--a={it.award.color} style:--d="{900 + i * 90}ms">
+                  <span class="mhead"><span class="micon">{it.award.icon}</span>{t(`cine.cat.${it.award.id}` as Key)}</span>
+                  <strong>{fmtStat(it.award.id, it.v)}</strong>
+                  <span class="mrank">{#if it.rank}{it.win ? '🏆 ' : ''}{t('cine.you.of', { r: ordinal(it.rank), n: it.of })}{:else}—{/if}</span>
+                  {#if it.delta}
+                    <span class="delta" class:good={it.delta.good === true} class:bad={it.delta.good === false} title={it.delta.title}>{it.delta.text}</span>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+            {#if slide.partner}
+              {@const mate = slide.partner.a === me ? slide.partner.b : slide.partner.a}
+              <p class="partner">🤝 {t('cine.you.partner')} <span class="nm" style:--c={personColor(mate)}>{personName(mate)}</span> · {duoValue(slide.partner.v)}</p>
+            {/if}
+            <p class="wins">{slide.wins ? `🏆 ${counted('cine.you.wins', slide.wins)}` : t('cine.you.noWin')}</p>
+
           {:else if slide.kind === 'nemesis'}
             {@const nem = slide.nem}
             <div class="icon">👹</div>
@@ -265,32 +385,25 @@
             </ol>
 
           {:else if slide.kind === 'final'}
-            <h1 class="big">🏆 {t('cine.final')}</h1>
-            <p class="range">{range}</p>
-            <div class="fame">
-              {#each slides as s, i}
-                {#if s.kind === 'award'}
-                  <div class="fcard" style:--a={s.award.color} style:--d="{500 + i * 80}ms">
-                    <span class="ficon">{s.award.icon}</span>
-                    <span class="ft">{t(`cine.cat.${s.award.id}` as Key)}</span>
-                    <strong>
-                      {#each s.winners as w, j (w.id)}{#if j}{' & '}{/if}<span style:color={personColor(w.id)}>{personName(w.id)}</span>{/each}
-                    </strong>
-                    <em>{fmtStat(s.award.id, s.winners[0].v)}</em>
-                  </div>
-                {:else if s.kind === 'nemesis'}
-                  <div class="fcard" style:--a={NEMESIS_COLOR} style:--d="{500 + i * 80}ms">
-                    <span class="ficon">👹</span>
-                    <span class="ft">{t('cine.cat.nemesis')}</span>
-                    <strong class="foe">{s.nem.label}</strong>
-                    <em>{counted('cine.v.nemesis', s.nem.n)}</em>
-                  </div>
-                {/if}
-              {/each}
+            <div class="tabs" role="tablist">
+              <button role="tab" aria-selected={hallMode === 'week'} class:on={hallMode === 'week'}
+                onclick={(e) => { e.stopPropagation(); hallMode = 'week'; }}>📅 {t('cine.tab.week')}</button>
+              <button role="tab" aria-selected={hallMode === 'all'} class:on={hallMode === 'all'} disabled={!all}
+                onclick={(e) => { e.stopPropagation(); hallMode = 'all'; }}>🏛️ {t('cine.tab.all')}</button>
             </div>
-            {#if chips.length}
-              <p class="together"><span>{t('cine.together')}</span>{#each chips as c}<span class="chip">{c}</span>{/each}</p>
-            {/if}
+            {#key hallMode}
+              <h1 class="big">{hallMode === 'week' ? `🏆 ${t('cine.final')}` : `🏛️ ${t('cine.finalAll')}`}</h1>
+              <p class="range">{hallMode === 'week' ? range : sinceLabel}</p>
+              {@render hall(hallMode === 'week' ? weekEntries : allEntries)}
+              {#if hallChips.length}
+                <p class="together">
+                  <span>{t('cine.together')}</span>
+                  {#each hallChips as c}
+                    <span class="chip">{c.text}{#if c.delta} <span class="delta" class:good={c.delta.good === true} class:bad={c.delta.good === false} title={c.delta.title}>{c.delta.text}</span>{/if}</span>
+                  {/each}
+                </p>
+              {/if}
+            {/key}
             <div class="actions">
               <button onclick={(e) => { e.stopPropagation(); replay(); }}>↻ {t('cine.replay')}</button>
               <button class="primary" onclick={(e) => { e.stopPropagation(); close(); }}>{t('common.close')}</button>
@@ -372,10 +485,16 @@
   @keyframes bar-bottom { from { transform: translateY(100%); } }
   .when { font-family: var(--font-title); color: var(--text-dim); font-size: 0.95rem; }
   .when strong { color: var(--gold); }
-  .bar button { font-size: 1.25rem; padding: 0.15rem 0.7rem 0.25rem; color: #ddd; }
+  .bar.bottom button { font-size: 1.25rem; padding: 0.15rem 0.7rem 0.25rem; color: #ddd; }
 
-  .progress { display: flex; gap: 5px; width: 100%; margin-bottom: 12px; }
-  .seg { flex: 1; height: 4px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+  .progress { display: flex; gap: 5px; width: 100%; margin-bottom: 4px; }
+  /* each segment is a button (jump to that scene); the tall padding makes it easy to hit */
+  .seg {
+    all: unset; flex: 1; height: 4px; padding: 8px 0; cursor: pointer; overflow: hidden;
+    background: rgba(255, 255, 255, 0.14); background-clip: content-box;
+  }
+  .seg:hover { background-color: rgba(255, 255, 255, 0.32); }
+  .seg:focus-visible { outline: 2px dashed var(--gold-bright); outline-offset: 2px; }
   .seg i { display: block; width: 100%; height: 100%; background: var(--accent); box-shadow: 0 0 8px var(--accent); transform-origin: left; transform: scaleX(0); }
   .seg.done i, .seg i.full { transform: none; }
   .seg i.run { animation-name: fill; animation-timing-function: linear; animation-fill-mode: both; }
@@ -474,32 +593,72 @@
   .cast .who { font-size: clamp(1.05rem, 2.4vw, 1.5rem); animation: fade-up 0.5s var(--d) both; }
 
   /* hall of fame: fills the screen between the bars, the cards scroll if they don't fit */
-  .slide.final { height: 100%; justify-content: center; padding-block: 0.8rem; }
+  .slide.final { height: 100%; max-width: 1220px; justify-content: center; padding-block: 0.8rem; }
   .final .big { font-size: clamp(1.6rem, 4vw, 2.8rem); }
   .fame {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.6rem; width: 100%;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 0.5rem; width: 100%;
     margin-top: 0.8rem; padding: 0.3rem; min-height: 0; flex: 0 1 auto; overflow-y: auto;
   }
   .fcard {
-    display: grid; justify-items: center; align-content: start; gap: 0.1rem; padding: 0.55rem 0.5rem;
+    display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 0.4rem; row-gap: 0.05rem;
+    text-align: left; padding: 0.45rem 0.55rem;
     background: rgba(10, 6, 16, 0.75);
     border: 2px solid color-mix(in srgb, var(--a) 60%, transparent);
     box-shadow: 0 0 18px color-mix(in srgb, var(--a) 28%, transparent), inset 0 0 22px rgba(0, 0, 0, 0.6);
     animation: pop 0.45s var(--d) cubic-bezier(0.2, 1.4, 0.4, 1) both;
   }
   @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(0.85); } }
-  .ficon { font-size: 1.45rem; filter: drop-shadow(0 0 10px var(--a)); }
-  .ft { font-family: var(--font-title); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--a); }
-  .fcard strong { font-family: var(--font-title); font-size: 1.15rem; text-shadow: 2px 2px 0 #000; }
+  /* compact card: icon on the left of the title, winner and value below */
+  .ficon { grid-row: span 3; font-size: 1.6rem; filter: drop-shadow(0 0 10px var(--a)); }
+  .ft { font-family: var(--font-title); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--a); line-height: 1.15; }
+  .fcard strong { font-family: var(--font-title); font-size: 1.02rem; text-shadow: 2px 2px 0 #000; line-height: 1.2; }
   .fcard .foe { color: #ff7a6b; }
-  .fcard em { color: var(--text-dim); font-style: normal; font-size: 0.9rem; }
+  .fcard em { color: var(--text-dim); font-style: normal; font-size: 0.84rem; line-height: 1.2; }
+  .chip .delta { margin-left: 0.4rem; }
   .together { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.4rem 0.7rem; margin: 0.8rem 0 0; animation: fade-up 0.6s 1.6s both; }
   .together > span:first-child { font-family: var(--font-title); color: var(--gold); }
   .chip { padding: 0.12rem 0.6rem; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); }
   .actions { display: flex; gap: 0.8rem; justify-content: center; margin-top: 1rem; flex: none; animation: fade-up 0.6s 1.8s both; }
 
+  .amp {
+    align-self: center; font-family: var(--font-title); font-size: clamp(1.6rem, 4.5vw, 3rem); color: #fff;
+    text-shadow: 0 0 20px var(--accent), 3px 3px 0 #000; animation: reveal 0.9s 1.15s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+
+  /* your week */
+  .big-av { width: 1.25em; height: 1.25em; font-size: 0.8em; font-family: var(--font-title); }
+  .slide.you { height: 100%; justify-content: center; padding-block: 0.8rem; }
+  .you .title { margin-top: 0.1rem; }
+  .mine {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.55rem; width: 100%;
+    margin-top: 0.9rem; padding: 0.3rem; min-height: 0; flex: 0 1 auto; overflow-y: auto;
+  }
+  .mcard {
+    display: grid; justify-items: center; align-content: start; gap: 0.1rem; padding: 0.5rem 0.45rem;
+    background: rgba(10, 6, 16, 0.72); border: 2px solid color-mix(in srgb, var(--a) 45%, transparent);
+    animation: pop 0.45s var(--d) cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+  .mcard.win { border-color: var(--gold-bright); box-shadow: 0 0 16px rgba(255, 190, 80, 0.35), inset 0 0 18px rgba(255, 190, 80, 0.1); }
+  .mhead { display: flex; align-items: center; gap: 0.3rem; font-family: var(--font-title); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--a); }
+  .micon { font-size: 1.15rem; filter: drop-shadow(0 0 8px var(--a)); }
+  .mcard strong { font-family: var(--font-title); font-size: 1.05rem; color: #fff; text-shadow: 2px 2px 0 #000; }
+  .mrank { font-size: 0.85rem; color: var(--text-dim); }
+  .mcard.win .mrank { color: var(--gold-bright); }
+  .delta { font-family: var(--font-title); font-size: 0.78rem; color: var(--text-dim); white-space: nowrap; }
+  .delta.good { color: var(--acid); }
+  .delta.bad { color: #ff9a7a; }
+  .partner, .wins { margin: 0.5rem 0 0; font-size: clamp(0.95rem, 2vw, 1.15rem); animation: fade-up 0.6s 2s both; }
+  .partner .nm { font-family: var(--font-title); color: var(--c); text-shadow: 0 0 10px var(--c), 2px 2px 0 #000; }
+  .wins { margin-top: 0.2rem; color: var(--gold-bright); font-family: var(--font-title); animation-delay: 2.3s; }
+
+  /* hall of fame tabs */
+  .tabs { display: flex; gap: 0; margin-bottom: 0.3rem; flex: none; animation: fade-up 0.5s 0.1s both; }
+  .tabs button { font-size: 0.9rem; padding: 0.25rem 0.8rem 0.35rem; background-color: rgba(0, 0, 0, 0.45); color: var(--text-dim); border-image-source: var(--px-stone); }
+  .tabs button.on { background-color: var(--stone-3); color: var(--gold-bright); border-image-source: var(--px-bright); }
+
   @media (max-width: 600px) {
     .when .rng { display: none; }
+    .mine { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; }
     .fame { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.45rem; }
     .fcard strong { font-size: 1rem; }
     .together { font-size: 0.85rem; }
