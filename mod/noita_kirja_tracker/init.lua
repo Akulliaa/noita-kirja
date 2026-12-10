@@ -228,11 +228,23 @@ end
 -- ---------------------------------------------------------------------------
 -- Deaths: a small listener on your character (files/death.lua) notes what killed
 -- you; the game's own "player died" event is a backup. Each death is sent once.
+--
+-- With Entangled Worlds a death is going down (heart statue...) until a friend
+-- revives you: each one counts, the run only ends when everybody is down.
+-- Entangled Worlds raises a run flag while YOUR character is down, and puts its own
+-- damage listener on your character only (other players' copies look the same).
 -- ---------------------------------------------------------------------------
 local DEATH_SCRIPT = DIR .. "files/death.lua"
 local DEATH_KEY = "noita_kirja_death"
-local death = nil          -- waiting to be sent: { body, tries, next_at, at }
+local HIT_KEY = "noita_kirja_lasthit" -- last hit that said what it was (files/death.lua)
+local EW_DAMAGE_SCRIPT = "mods/quant.ew/files/system/local_health/grab_damage_message.lua"
+local EW_DOWN_FLAG = "ew_flag_notplayer_active"
+local deaths = {}          -- waiting to be sent, oldest first: { body, tries, next_at, at }
 local last_death = -1000   -- os.time() of the last death noted
+local last_death_sent = -1000 -- the site takes one death per player every 15 s: the next one waits
+local ew = false           -- Entangled Worlds is running (seen at start)
+local ew_down = nil        -- your character is down (nil = not looked yet)
+local ew_down_seen = -1000 -- os.time() your character was last seen down
 
 local function json_str(s)
   if s == nil or s == "" then return "null" end
@@ -251,35 +263,70 @@ local function tr(key)
   return key
 end
 
+local function has_damage_script(e, script)
+  for _, c in ipairs(EntityGetComponentIncludingDisabled(e, "LuaComponent") or {}) do
+    if ComponentGetValue2(c, "script_damage_received") == script then return true end
+  end
+  return false
+end
+
 -- Make sure your character (not other players' copies) carries the listener.
 local function watch_player()
-  for _, e in ipairs(EntityGetWithTag("player_unit") or {}) do
-    if not EntityHasTag(e, "ew_peer") and not EntityHasTag(e, "ew_notplayer") then
-      local has = false
-      for _, c in ipairs(EntityGetComponentIncludingDisabled(e, "LuaComponent") or {}) do
-        if ComponentGetValue2(c, "script_damage_received") == DEATH_SCRIPT then has = true; break end
-      end
-      if not has then
-        EntityAddComponent2(e, "LuaComponent", { script_damage_received = DEATH_SCRIPT, execute_every_n_frame = -1 })
-        log("death listener added to entity " .. e)
+  local seen = {}
+  for _, tag in ipairs(ew and { "player_unit", "ew_peer", "polymorphed_player" } or { "player_unit" }) do
+    for _, e in ipairs(EntityGetWithTag(tag) or {}) do
+      if not seen[e] then
+        seen[e] = true
+        local mine
+        if ew then
+          mine = has_damage_script(e, EW_DAMAGE_SCRIPT) -- Entangled Worlds marks yours
+        else
+          mine = not EntityHasTag(e, "ew_peer") and not EntityHasTag(e, "ew_notplayer")
+        end
+        if mine and not has_damage_script(e, DEATH_SCRIPT) then
+          EntityAddComponent2(e, "LuaComponent", { script_damage_received = DEATH_SCRIPT, execute_every_n_frame = -1 })
+          log("death listener added to entity " .. e .. " (tags: " .. tostring(EntityGetTags(e)) .. ")")
+        end
       end
     end
   end
 end
 
-local function note_death(killer, damage, self_hit, x, y)
+-- source: which detector saw the death (written in the log)
+-- distinct: surely a new death (Entangled Worlds: down again after a revive), even right after another
+local function note_death(killer, damage, self_hit, x, y, source, distinct)
   local t = now()
-  if t - last_death < 10 then return end -- same death seen twice
+  if not distinct and t - last_death < 10 then return end -- same death seen twice
   last_death = t
+  killer, damage = killer or "", damage or ""
+  if killer == "" and damage == "" then
+    -- nothing said about the fatal hit: the last hit your character took, else the game's own "killed by"
+    local okh, h = pcall(GlobalsGetValue, HIT_KEY, "")
+    local hk, hd, hs, hf = (okh and type(h) == "string" and h or ""):match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)$")
+    local okk, kb = pcall(StatsGetValue, "killed_by")
+    if hk then
+      killer, damage, self_hit = hk, hd, hs == "1"
+      local okf, f = pcall(GameGetFrameNum)
+      local age = (okf and tonumber(hf)) and string.format("%.1f s before", (f - tonumber(hf)) / 60) or "?"
+      source = source .. ", cause from the last hit (" .. age .. ")"
+    elseif okk and type(kb) == "string" and kb ~= "" then
+      damage = kb
+      source = source .. ", cause from the game's 'killed by'"
+    else
+      source = source .. ", no cause known"
+    end
+  end
+  pcall(GlobalsSetValue, HIT_KEY, "") -- the next life (multiplayer) starts clean
   local function num(v) v = tonumber(v); return v and string.format("%d", math.floor(v + 0.5)) or "null" end
-  death = {
+  if #deaths >= 20 then table.remove(deaths, 1) end
+  deaths[#deaths + 1] = {
     body = string.format(
       '{"p_key":"%s","p_run":%s,"p_killer":%s,"p_killer_name":%s,"p_damage":%s,"p_damage_name":%s,"p_self":%s,"p_x":%s,"p_y":%s}',
       cfg.key, run_json(), json_str(killer), json_str(tr(killer)), json_str(damage), json_str(tr(damage)),
       self_hit and "true" or "false", num(x), num(y)),
     tries = 0, next_at = 0, at = nil,
   }
-  log("death noted: killer '" .. tostring(killer) .. "' (" .. tr(killer) .. "), damage '" .. tostring(damage) ..
+  log("death noted by " .. source .. ": killer '" .. tostring(killer) .. "' (" .. tr(killer) .. "), damage '" .. tostring(damage) ..
     "' (" .. tr(damage) .. ")" .. (self_hit and ", by yourself" or "") .. " | run stats: " .. stats_now)
 end
 
@@ -289,11 +336,37 @@ local function check_death()
   if not ok or not v or v == "" then return end
   pcall(GlobalsSetValue, DEATH_KEY, "")
   local killer, damage, self_hit, x, y = v:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)$")
-  if killer then note_death(killer, damage, self_hit == "1", x, y) end
+  if not killer then return end
+  if ew then
+    -- with Entangled Worlds a "fatal" hit doesn't end anything by itself (and the run's end
+    -- deals one to everybody): the death is counted when your character goes down
+    log("fatal hit seen: killer '" .. killer .. "', damage '" .. damage .. "'")
+  else
+    note_death(killer, damage, self_hit == "1", x, y, "the listener")
+  end
 end
 
--- Send the death waiting (retried a few times, never blocks the positions).
+-- Entangled Worlds: your character going down is a death (its cause: the last hit taken).
+local function check_ew_down()
+  if not ew then return end
+  local ok, v = pcall(GameHasFlagRun, EW_DOWN_FLAG)
+  if not ok then return end
+  v = (v == true)
+  if v then ew_down_seen = now() end
+  if ew_down == nil then
+    if v then log("Entangled Worlds: you are down (game started or continued that way)") end
+  elseif v and not ew_down then
+    local okc, x, y = pcall(GameGetCameraPos)
+    note_death("", "", false, okc and x or nil, okc and y or nil, "Entangled Worlds (you went down)", true)
+  elseif not v and ew_down then
+    log("Entangled Worlds: you are back up (revived, or the run ended)")
+  end
+  ew_down = v
+end
+
+-- Send the deaths waiting, one at a time (retried a few times, never blocks the positions).
 local function pump_death()
+  local death = deaths[1]
   if not death then return end
   local t = now()
   local file, resp = WORK .. "noita_kirja_out_death.json", WORK .. "noita_kirja_response_death.txt"
@@ -301,22 +374,24 @@ local function pump_death()
     death.at = nil
     death.tries = death.tries + 1
     death.next_at = t + 10
-    if death.tries >= 5 then log("death not sent, given up"); death = nil end
+    if death.tries >= 5 then log("death not sent, given up"); table.remove(deaths, 1) end
   end
   if death.at then
     local txt = ""
     local f = io.open(resp, "r")
     if f then txt = f:read("*a") or ""; f:close() end
-    if txt:match("^%s*%d+%s*$") then
-      log("death sent")
-      death = nil
+    local n = txt:match("^%s*(%d+)%s*$")
+    if n then
+      log(n == "0" and "death already counted by the site" or "death sent")
+      table.remove(deaths, 1)
+      last_death_sent = t
     elseif (txt ~= "" and txt:find("}")) or t - death.at > ANSWER_TIMEOUT then
       if txt ~= "" then log("death not sent: " .. txt:sub(1, 160)) end
       failed()
     end
     return
   end
-  if t < death.next_at then return end
+  if t < death.next_at or t < last_death_sent + 16 then return end
   local url = cfg.url:gsub("/rpc/track$", "/rpc/track_death")
   if post(url, death.body, file, resp) then death.at = t else failed() end
 end
@@ -424,7 +499,9 @@ end
 
 local function start()
   setup()
-  if ready then say("tracker active") else GamePrint("Noita Kirja tracker: " .. (problem or "not ready")) end
+  local okm, on = pcall(ModIsEnabled, "quant.ew")
+  ew = okm and on == true
+  if ready then say("tracker active"); log("Entangled Worlds: " .. (ew and "yes" or "no")) else GamePrint("Noita Kirja tracker: " .. (problem or "not ready")) end
 end
 
 function OnPlayerSpawned(player)
@@ -436,10 +513,14 @@ function OnPlayerDied(player)
   if not ready then return end
   local ok, err = pcall(function()
     check_death()
-    if now() - last_death >= 10 then
-      local okk, k = pcall(StatsGetValue, "killed_by")
+    check_ew_down()
+    if ew and now() - ew_down_seen <= 15 then
+      -- Entangled Worlds ends the run once everybody is down: your death was counted then
+      log("game over (your death was already counted when you went down)")
+    elseif now() - last_death >= 10 then
+      -- the listener saw nothing: note_death finds the cause (the last hit, else "killed by")
       local x, y = EntityGetTransform(player)
-      note_death("", (okk and type(k) == "string") and k or "", false, x, y)
+      note_death("", "", false, x, y, "the game's death event")
     end
     pump_death()
   end)
@@ -455,6 +536,7 @@ function OnWorldPostUpdate()
   local okd, errd = pcall(function()
     watch_player()
     check_death()
+    check_ew_down()
     pump_death()
   end)
   if not okd and not reported.death then reported.death = true; log("death tracking error: " .. tostring(errd)) end
