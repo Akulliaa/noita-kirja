@@ -56,24 +56,83 @@ local function log(msg)
   end)
 end
 
--- Id of the current run, so the site can show "what I covered in this run".
+-- Id of the current run, so the site can show "what I covered in this run" and its time.
 -- Stored in the run's own save: continuing a run keeps it, a new game gets a new one.
+-- A run continued another day may come without it (Entangled Worlds: a player who joins
+-- again can get a fresh local game). The world seed is the same for every player and for the
+-- whole run, so the last runs are remembered outside of any save (mod settings):
+-- same seed as a run that didn't end = that run goes on.
 local RUN_KEY = "noita_kirja_run_id"
+local RUNS_SETTING = "noita_kirja_tracker.runs" -- "seed id ended;..." newest first
 local run_logged = nil
+
+local function world_seed()
+  local ok, s = pcall(StatsGetValue, "world_seed")
+  s = ok and tonumber(s) or nil
+  if not s or s == 0 then
+    local okm, m = pcall(MagicNumbersGetValue, "WORLD_SEED")
+    s = okm and tonumber(m) or nil
+  end
+  if not s or s == 0 then return nil end
+  return string.format("%.0f", s)
+end
+
+local function known_runs()
+  local list = {}
+  local ok, v = pcall(ModSettingGet, RUNS_SETTING)
+  if ok and type(v) == "string" then
+    for seed, id, ended in v:gmatch("([^ ;]+) ([^ ;]+) ([01])") do
+      list[#list + 1] = { seed = seed, id = id, ended = ended == "1" }
+    end
+  end
+  return list
+end
+
+local function remember_run(seed, id, ended)
+  if not seed or not id then return end
+  local parts = { seed .. " " .. id .. " " .. (ended and "1" or "0") }
+  for _, r in ipairs(known_runs()) do
+    if r.id ~= id and r.seed ~= seed and #parts < 6 then
+      parts[#parts + 1] = r.seed .. " " .. r.id .. " " .. (r.ended and "1" or "0")
+    end
+  end
+  pcall(ModSettingSet, RUNS_SETTING, table.concat(parts, ";"))
+end
+
 local function current_run()
   local ok, id = pcall(GlobalsGetValue, RUN_KEY, "")
   if not ok then return nil end
-  if not id or id == "" then
-    id = string.format("%d-%d", os.time(), math.floor((os.clock() * 1000) % 1000000))
-    pcall(GlobalsSetValue, RUN_KEY, id)
-    log("new run: " .. id)
-    run_logged = id
-  elseif run_logged ~= id then
-    log("continuing run: " .. id)
-    run_logged = id
+  if id and id ~= "" then
+    if run_logged ~= id then
+      log("continuing run: " .. id)
+      run_logged = id
+      remember_run(world_seed(), id, false)
+    end
+    return id
   end
+  -- not in this game's save: a new game, or a run joined again
+  local seed = world_seed()
+  id = nil
+  if seed then
+    for _, r in ipairs(known_runs()) do
+      if r.seed == seed and not r.ended then id = r.id; break end
+    end
+  end
+  if id then
+    log("same world as a run that didn't end (seed " .. seed .. "): continuing run " .. id)
+  else
+    id = string.format("%d-%d", os.time(), math.floor((os.clock() * 1000) % 1000000))
+    log("new run: " .. id .. " (seed " .. tostring(seed) .. ")")
+  end
+  pcall(GlobalsSetValue, RUN_KEY, id)
+  remember_run(seed, id, false)
+  run_logged = id
   return id
 end
+
+-- The run ended (died / everybody down): nothing more is sent, so the end screen left
+-- open doesn't count as time played. A new game starts the mod again.
+local run_over = false
 
 local function setup()
   tried = true
@@ -525,6 +584,19 @@ function OnPlayerDied(player)
     pump_death()
   end)
   if not ok and not reported.died then reported.died = true; log("death event error: " .. tostring(err)) end
+  -- the end of the run: last positions and counters, then nothing more (time stops here)
+  if not run_over then
+    local okr, errr = pcall(function()
+      if #points > 0 then
+        local batch = points
+        points = {}
+        send(batch)
+      end
+      remember_run(world_seed(), current_run(), true)
+    end)
+    run_over = true
+    log("run over: tracking stopped (time stops counting)" .. (okr and "" or (" | " .. tostring(errr))))
+  end
 end
 
 function OnWorldPostUpdate()
@@ -542,6 +614,7 @@ function OnWorldPostUpdate()
   if not okd and not reported.death then reported.death = true; log("death tracking error: " .. tostring(errd)) end
   local ok, err = pcall(function()
     check_responses()
+    if run_over then return end
     local x, y = current_position()
     if not x or not y then return end
 
