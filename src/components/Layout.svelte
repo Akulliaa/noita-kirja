@@ -14,12 +14,14 @@
   import { books } from '../lib/stores';
   import { loadPrefs } from '../lib/prefs.svelte';
   import { lt } from '../lib/loc';
+  import { cinema, autoRecap } from '../lib/weekly.svelte';
+  import RecapCinema from './RecapCinema.svelte';
 
   startTimeOfDay();
   initSound();
   startSecrets();
   startReads(); books.start(); // books read by the tracker are announced on every page
-  $effect(() => { if (auth.profile?.id) loadPrefs(); });
+  $effect(() => { if (auth.profile?.id) { loadPrefs(); autoRecap(); } }); // last week's recap at the first visit of a new week
   const readToast = $derived(reads.toast ? books.get(reads.toast) : undefined);
 
   let { children }: { children: Snippet } = $props();
@@ -101,6 +103,8 @@
   <main class:full={current === 'map'}>
     {@render children()}
   </main>
+
+  {#if cinema.open}<RecapCinema />{/if}
 </div>
 
 <style>

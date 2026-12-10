@@ -11,7 +11,9 @@ export interface DeathRow {
   id: number; player_id: string; run_ref: number | null; died_at: string; run_seconds: number | null;
   killer: string | null; killer_name: string | null; damage: string | null; damage_name: string | null; self: boolean;
 }
-export interface HourRow { player_id: string; hour: string; seconds: number; cells: number; new_cells: number }
+/** Game counters (migration 013, updated mod): monsters killed, gold collected, spells cast, kicks, damage taken. */
+export interface Counters { kills?: number; gold?: number; shots?: number; kicks?: number; damage?: number }
+export interface HourRow extends Counters { player_id: string; hour: string; seconds: number; cells: number; new_cells: number }
 
 const RUN_COLS = 'id,player_id,run_id,started_at,last_at,seconds,cells,new_cells,deaths';
 const DEATH_COLS = 'id,player_id,run_ref,died_at,run_seconds,killer,killer_name,damage,damage_name,self';
@@ -153,11 +155,20 @@ export function weekStart(offset = 0): Date {
 
 export interface WeekData { hours: HourRow[]; runs: RunRow[]; deaths: DeathRow[] }
 
+const HOUR_COLS = 'player_id,hour,seconds,cells,new_cells';
+const COUNTER_COLS = ',kills,gold,shots,kicks,damage';
+
+/** Hourly activity; without the game counters when migration 013 isn't run yet. */
+async function loadHours(a: string, b: string): Promise<HourRow[]> {
+  const q = (cols: string) => fetchAll<HourRow>(() => supabase.from('play_hours').select(cols).gte('hour', a).lt('hour', b).order('hour'));
+  try { return await q(HOUR_COLS + COUNTER_COLS); } catch { return q(HOUR_COLS); }
+}
+
 /** Activity between two dates (books found / read come from the live stores). */
 export async function loadWeek(from: Date, to: Date): Promise<WeekData> {
   const a = from.toISOString(), b = to.toISOString();
   const [hours, runs, deaths] = await Promise.all([
-    fetchAll<HourRow>(() => supabase.from('play_hours').select('player_id,hour,seconds,cells,new_cells').gte('hour', a).lt('hour', b).order('hour')),
+    loadHours(a, b),
     fetchAll<RunRow>(() => supabase.from('runs').select(RUN_COLS).gte('started_at', a).lt('started_at', b).order('id')),
     fetchAll<DeathRow>(() => supabase.from('deaths').select(DEATH_COLS).gte('died_at', a).lt('died_at', b).order('id')),
   ]);

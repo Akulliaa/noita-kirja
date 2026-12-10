@@ -8,6 +8,7 @@
   import { lt } from '../lib/loc';
   import Cauldron from '../components/Cauldron.svelte';
   import WeeklyRecap from '../components/WeeklyRecap.svelte';
+  import { openRecap } from '../lib/weekly.svelte';
   import type { NoteKind } from '../lib/types';
   const fmt = (s: string) => new Date(s).toLocaleString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -87,6 +88,10 @@
 
 <WeeklyRecap />
 
+<button class="recap-fab" onclick={() => openRecap()} title={t('cine.open')}>
+  <span class="reel">🎬</span><span class="lbl">{t('cine.open')}</span>
+</button>
+
 {#if recent.length}
   <section class="card recent">
     <div class="row"><h2>🕓 {t('home.recent')}</h2><span class="spacer"></span><a href="#/activity">{t('act.seeAll')} →</a></div>
@@ -137,4 +142,21 @@
   .recent li { padding: 0.35rem 0.4rem; border-bottom: 2px dotted rgba(70, 56, 86, 0.6); }
   .recent a { text-decoration: none; font-weight: 700; }
   .ri { display: inline-block; width: 1.4rem; text-align: center; }
+
+  /* "Week review" button, always at hand in the bottom-right corner */
+  .recap-fab {
+    position: fixed; right: 1.4rem; bottom: 1.4rem; z-index: 40;
+    padding: 0.65rem 1.1rem 0.75rem; font-size: 1.05rem;
+    background-color: #2a1838; border-image-source: var(--px-magic); color: #f1dcff;
+    box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.1), 0 0 22px rgba(180, 108, 255, 0.45), 0 8px 24px rgba(0, 0, 0, 0.6);
+    animation: fab-in 0.5s 0.4s cubic-bezier(0.2, 1.4, 0.4, 1) both, fab-glow 3s 1s ease-in-out infinite;
+  }
+  .recap-fab:hover { background-color: #3a2150; color: #fff; border-image-source: var(--px-bright); }
+  .reel { font-size: 1.35rem; display: inline-block; transition: transform 0.2s; filter: drop-shadow(0 0 6px rgba(180, 108, 255, 0.8)); }
+  .recap-fab:hover .reel { transform: rotate(-14deg) scale(1.2); }
+  @keyframes fab-in { from { opacity: 0; transform: translateY(30px) scale(0.8); } }
+  @keyframes fab-glow {
+    50% { box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.1), 0 0 34px rgba(180, 108, 255, 0.75), 0 8px 24px rgba(0, 0, 0, 0.6); }
+  }
+  @media (max-width: 600px) { .recap-fab .lbl { display: none; } .recap-fab { padding: 0.6rem 0.75rem; } }
 </style>

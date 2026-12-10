@@ -5,7 +5,7 @@
 // Both are off by default and remembered on this device. The ambience pauses while the
 // browser window is unfocused or the tab hidden, so it costs nothing in the background.
 
-export type Sfx = 'bloop' | 'page' | 'chime' | 'stamp';
+export type Sfx = 'bloop' | 'page' | 'chime' | 'stamp' | 'whoosh' | 'fanfare';
 
 const KEY_SFX = 'nk-sound';
 const KEY_AMB = 'nk-ambient';
@@ -284,6 +284,17 @@ export function sfx(name: Sfx) {
     case 'stamp':
       tone('sine', 140, 45, t, 0.28, 0.5, false);
       noise(t, 0.08, 'lowpass', 900, 300, 0.15);
+      break;
+    case 'whoosh':
+      noise(t, 0.55, 'bandpass', 300, 2600, 0.16);
+      tone('sine', 90, 55, t + 0.25, 0.5, 0.18, false);
+      break;
+    case 'fanfare':
+      // rising major arpeggio, then the chord rings out
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+        tone('triangle', f, f, t + i * 0.12, 1.4 - i * 0.15, 0.09);
+        tone('sine', f / 2, f / 2, t + i * 0.12, 1.2, 0.05);
+      });
       break;
   }
 }

@@ -1,6 +1,7 @@
 -- Noita Kirja Tracker
 -- Reads where your character is and sends it to your group's Noita Kirja map,
--- plus what killed you when you die (for the group's statistics).
+-- plus what killed you when you die and the counters of the game's own run statistics
+-- (monsters killed, gold...) for the group's weekly recap.
 -- It does not change anything in the game.
 --
 -- How: every second (while moving) the recent positions are written to a small file in this
@@ -161,13 +162,56 @@ local function run_json()
   return (run and run:match("^[%w%-]+$")) and ('"' .. run .. '"') or "null"
 end
 
+-- ---------------------------------------------------------------------------
+-- Run statistics: counters the game keeps itself for the current run (the numbers of
+-- its end-of-run screen). Sent with the positions; the site only counts how much they grew.
+-- ---------------------------------------------------------------------------
+local STATS = {
+  { "kills", "enemies_killed" },
+  { "gold", "gold_all" },
+  { "shots", "projectiles_shot" },
+  { "kicks", "kicks" },
+  { "damage", "damage_taken" },
+}
+local STATS_EVERY = 5      -- s: a counter changed while standing still = send after this long
+local stats_off = false    -- the site doesn't take them yet (migration 013 not run)
+local stats_token = nil    -- this game session (the site ignores late, older sends)
+local stats_seq = 0
+local stats_now = ""       -- last counters read, as JSON members
+local stats_sent = ""      -- the ones of the last send
+local stats_logged = false
+
+local function read_stats()
+  local parts = {}
+  for _, s in ipairs(STATS) do
+    local ok, v = pcall(StatsGetValue, s[2])
+    v = ok and tonumber(v) or nil
+    if v and v == v and v >= 0 and v < 1e12 then
+      parts[#parts + 1] = '"' .. s[1] .. '":' .. (v == math.floor(v) and string.format("%d", v) or string.format("%.3f", v))
+    end
+  end
+  stats_now = table.concat(parts, ",")
+  if not stats_logged then
+    stats_logged = true
+    log("run stats: " .. (stats_now ~= "" and stats_now or "not available"))
+  end
+  return stats_now
+end
+
 local function send(pts)
   local parts = {}
   for i, p in ipairs(pts) do
     parts[i] = string.format("[%d,%d]", math.floor(p[1] + 0.5), math.floor(p[2] + 0.5))
   end
-  local body = string.format('{"p_key":"%s","p_points":[%s],"p_radius":%d,"p_run":%s}',
-    cfg.key, table.concat(parts, ","), tonumber(cfg.radius) or 200, run_json())
+  local stats = stats_off and "" or read_stats()
+  local stats_part = ""
+  if stats ~= "" then
+    if not stats_token then stats_token = string.format("%d-%d", os.time(), math.floor((os.clock() * 1000) % 1000000)) end
+    stats_seq = stats_seq + 1
+    stats_part = string.format(',"p_stats":{"t":"%s","n":%d,%s}', stats_token, stats_seq, stats)
+  end
+  local body = string.format('{"p_key":"%s","p_points":[%s],"p_radius":%d,"p_run":%s%s}',
+    cfg.key, table.concat(parts, ","), tonumber(cfg.radius) or 200, run_json(), stats_part)
 
   -- Several slots so a slow answer never collides with the next send.
   local slot = nil
@@ -175,6 +219,7 @@ local function send(pts)
   if not slot then return false end -- all still busy: keep the points for later
   if post(cfg.url, body, WORK .. "noita_kirja_out" .. slot .. ".json", WORK .. "noita_kirja_response" .. slot .. ".txt") then
     slots[slot] = { at = now(), pts = pts }
+    stats_sent = stats
     return true
   end
   return false
@@ -235,7 +280,7 @@ local function note_death(killer, damage, self_hit, x, y)
     tries = 0, next_at = 0, at = nil,
   }
   log("death noted: killer '" .. tostring(killer) .. "' (" .. tr(killer) .. "), damage '" .. tostring(damage) ..
-    "' (" .. tr(damage) .. ")" .. (self_hit and ", by yourself" or ""))
+    "' (" .. tr(damage) .. ")" .. (self_hit and ", by yourself" or "") .. " | run stats: " .. stats_now)
 end
 
 -- Pick up a death noted by the listener.
@@ -303,8 +348,13 @@ local function check_responses()
       elseif txt ~= "" and txt:find("}") then
         slots[slot] = nil
         requeue(s.pts)
-        local msg = txt:match('"message"%s*:%s*"([^"]*)"') or txt:sub(1, 120)
-        if not reported[msg] then reported[msg] = true; say("server error: " .. msg) end
+        if txt:find("p_stats", 1, true) then
+          -- the site is older than this mod: keep tracking the map without the run statistics
+          if not stats_off then stats_off = true; log("the site does not take run stats yet: positions only") end
+        else
+          local msg = txt:match('"message"%s*:%s*"([^"]*)"') or txt:sub(1, 120)
+          if not reported[msg] then reported[msg] = true; say("server error: " .. msg) end
+        end
       elseif t - s.at > ANSWER_TIMEOUT then
         slots[slot] = nil -- no answer (no internet, site asleep...): try again later
         requeue(s.pts)
@@ -364,8 +414,8 @@ local function current_position()
     else
       extra = " | no player entity found"
     end
-    log(string.format("position from %s: %.0f, %.0f%s | sends ok %d, failed %d, queued points %d",
-      source, x, y, extra, ok_count, fail_count, #points))
+    log(string.format("position from %s: %.0f, %.0f%s | sends ok %d, failed %d, queued points %d | run stats: %s",
+      source, x, y, extra, ok_count, fail_count, #points, stats_off and "off" or stats_now))
     last_source = source
     last_detail_log = t
   end
@@ -423,7 +473,8 @@ function OnWorldPostUpdate()
     if t < last_send then last_send = t end -- clock went back: do not wait forever
     if t < retry_at then return end
     local since = t - last_send
-    if (#points > 0 and since >= SEND_SECONDS) or since >= HEARTBEAT_SECONDS then
+    local stats_changed = not stats_off and read_stats() ~= stats_sent
+    if (#points > 0 and since >= SEND_SECONDS) or (stats_changed and since >= STATS_EVERY) or since >= HEARTBEAT_SECONDS then
       if #points == 0 then points[1] = { x, y } end
       -- the server accepts at most 200 points per call: send the oldest 150, keep the rest
       local batch, rest = {}, {}
