@@ -20,7 +20,7 @@ export interface Prefs { map: MapPrefs; library: LibraryPrefs }
 
 const DEFAULTS: Prefs = {
   map: { hidden: [], includeReaders: false, showPins: true, showBooks: true, showRunes: true, showQuests: true, runOnly: false, pastAlpha: 0.15 },
-  library: { blurUnread: false },
+  library: { blurUnread: true },
 };
 
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
