@@ -14,10 +14,12 @@
   import { playStats, loadPlayStats, summaryOf, journalOf, causeLabel, duration, percent, type WeekData } from '../lib/playStats.svelte';
   import { loadAll, trophiesOf, trophyIcon, trophyName, weekName, type Trophy, type TrophyId } from '../lib/weekly.svelte';
   import Rivalry from '../components/Rivalry.svelte';
+  import { mods, modStatus, startModVersions } from '../lib/modVersions.svelte';
 
   const JOURNAL_MAX = 10;
   const when = (s: string) => new Date(s).toLocaleString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   startPositions();
+  startModVersions();
   loadPlayStats(); // fresh numbers on each visit
 
   // weekly trophies (computed from everything recorded since the beginning)
@@ -103,6 +105,12 @@
             {@const a = ageSeconds(p.id)!}
             {#if a < 120}<span class="badge live">🟢 {t('trk.inGame')}</span>
             {:else}<span class="muted small"> · {t('trk.seen', { date: fmt(positions.items[p.id].updated_at) })}</span>{/if}
+          {/if}
+          {#if modStatus(p.id)}
+            {@const ok = modStatus(p.id) === 'latest'}
+            <div class="modv small" class:ok title={t(ok ? 'mod.latestTip' : 'mod.oldTip', { date: fmt(mods.items[p.id].downloaded_at) })}>
+              🎮 {ok ? '✔' : '⚠'} {t(ok ? 'mod.latest' : 'mod.old')}
+            </div>
           {/if}
         </div>
         <span class="spacer"></span>
@@ -273,6 +281,8 @@
   .bar div { height: 100%; background: var(--c); border-radius: 2px; transition: width 0.4s; }
   .small { font-size: 0.85rem; }
   .badge.live { color: #9fd27a; margin-left: 0.3rem; }
+  .modv { margin-top: 0.25rem; color: var(--gold-bright); cursor: help; }
+  .modv.ok { color: #9fd27a; }
   .mapbtn { justify-content: center; }
   .rank {
     display: flex; gap: 0.6rem; align-items: center; padding: 0.45rem 0.6rem;

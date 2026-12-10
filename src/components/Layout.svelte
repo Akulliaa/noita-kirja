@@ -16,10 +16,12 @@
   import { lt } from '../lib/loc';
   import { cinema, autoRecap } from '../lib/weekly.svelte';
   import RecapCinema from './RecapCinema.svelte';
+  import { startModVersions, modStatus, notice, hideNotice } from '../lib/modVersions.svelte';
 
   startTimeOfDay();
   initSound();
   startSecrets();
+  startModVersions(); // notice + mark on the Tracker entry when a newer mod is out
   startReads(); books.start(); // books read by the tracker are announced on every page
   $effect(() => { if (auth.profile?.id) { loadPrefs(); autoRecap(); } }); // last week's recap at the first visit of a new week
   const readToast = $derived(reads.toast ? books.get(reads.toast) : undefined);
@@ -63,6 +65,9 @@
       {#each links.filter((l) => !l.admin || isAdmin()) as l}
         <a href={`#/${l.path}`} class:active={current === l.path} onclick={() => (menuOpen = false)}>
           <span class="slot"><span class="icon">{l.icon}</span></span><span class="lbl">{t(l.key)}</span>
+          {#if l.path === 'tracker' && modStatus(auth.profile?.id) === 'old'}
+            <span class="upd" title={t('mod.navHint')}>{t('mod.navBadge')}</span>
+          {/if}
         </a>
       {/each}
     </nav>
@@ -101,6 +106,14 @@
   {/if}
 
   <main class:full={current === 'map'}>
+    {#if modStatus(auth.profile?.id) === 'old' && !notice.hidden && current !== 'tracker' && current !== 'map'}
+      <div class="mod-notice" role="status">
+        <span class="micon">🆕</span>
+        <span class="mtext"><strong>{t('mod.noticeTitle')}</strong> {t('mod.noticeText')}</span>
+        <a class="btn small primary" href="#/tracker">⬇ {t('mod.noticeGo')}</a>
+        <button class="ghost small" onclick={hideNotice} title={t('mod.noticeHide')} aria-label={t('mod.noticeHide')}>✕</button>
+      </div>
+    {/if}
     {@render children()}
   </main>
 
@@ -153,6 +166,18 @@
     border-image-source: var(--px-bright);
     box-shadow: inset 0 3px 0 rgba(0, 0, 0, 0.5), 0 0 14px rgba(255, 190, 80, 0.45);
   }
+  .upd {
+    margin-left: auto; padding: 0 0.35rem; font-family: var(--font-body); font-size: 0.72rem; font-weight: 700;
+    color: #1a1208; background: var(--gold-bright); box-shadow: 0 0 8px rgba(255, 190, 80, 0.6);
+  }
+  .mod-notice {
+    display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; margin-bottom: 1.2rem; padding: 0.6rem 0.9rem;
+    background: linear-gradient(90deg, rgba(255, 190, 80, 0.2), rgba(255, 190, 80, 0.04));
+    border: 2px solid var(--gold); box-shadow: 0 0 16px rgba(255, 190, 80, 0.3);
+  }
+  .micon { font-size: 1.4rem; }
+  .mtext { flex: 1; min-width: 12rem; }
+  .mtext strong { color: var(--gold-bright); }
   .snd { padding: 0.15rem 0.45rem; opacity: 0.45; filter: grayscale(1); }
   .snd.on { opacity: 1; filter: none; }
   .me { border-top: 2px dashed var(--stone-3); padding-top: 0.8rem; display: grid; gap: 0.4rem; }

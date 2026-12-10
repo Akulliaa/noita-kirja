@@ -4,9 +4,11 @@
   import { auth } from '../lib/auth.svelte';
   import { t, i18n } from '../lib/i18n.svelte';
   import { positions, startPositions, ageSeconds } from '../lib/positions.svelte';
-  import { buildModZip, download } from '../lib/trackerMod';
+  import { buildModZip, download, MOD_VERSION } from '../lib/trackerMod';
+  import { mods, modStatus, startModVersions, noteDownload } from '../lib/modVersions.svelte';
 
   startPositions();
+  startModVersions();
 
   let keyDate = $state<string | null>(null);
   let radius = $state(200);
@@ -22,14 +24,21 @@
   const me = $derived(auth.profile?.id ?? '');
   const age = $derived((positions.now, positions.items[me], ageSeconds(me)));
   const myPos = $derived(positions.items[me]);
+  const myMod = $derived(modStatus(me));
+  const dateTime = (s: string) => new Date(s).toLocaleString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
 
   async function make() {
     if (keyDate && !confirm(t('trk.replaceConfirm'))) return;
     busy = true; err = ''; done = false;
-    const { data, error } = await supabase.rpc('create_tracker_key');
+    // the key + the version downloaded (marks me as up to date for everyone)
+    let { data, error } = await supabase.rpc('create_tracker_key', { p_version: MOD_VERSION });
+    const recorded = !error;
+    // database without migration 014 yet: plain key, version not recorded
+    if (error?.code === 'PGRST202') ({ data, error } = await supabase.rpc('create_tracker_key'));
     busy = false;
     if (error || !data) return (err = t('common.error', { msg: error?.message ?? '?' }));
     download(buildModZip(data as string, radius), 'noita_kirja_tracker.zip');
+    if (recorded && me) noteDownload(me);
     keyDate = new Date().toISOString();
     done = true;
   }
@@ -54,6 +63,11 @@
   {:else}
     <p>⚫ {t('trk.lastSignal', { when: ago(age) })}</p>
   {/if}
+  {#if myMod === 'latest'}
+    <p class="modv ok">✔ {t('mod.mineLatest', { date: dateTime(mods.items[me].downloaded_at) })}</p>
+  {:else if myMod === 'old'}
+    <p class="modv old">⚠ {t('mod.mineOld')}</p>
+  {/if}
   {#if myPos}
     <a class="btn small" href={`#/map?player=${me}&x=${Math.round(myPos.x)}&y=${Math.round(myPos.y)}`}>🗺️ {t('trk.seeOnMap')}</a>
   {/if}
@@ -62,7 +76,7 @@
 <section class="card">
   <h2>1. {t('trk.step1')}</h2>
   <p>{t('trk.step1text')}</p>
-  <p class="small notice">🆕 {t('trk.updated')}</p>
+  {#if myMod !== 'latest'}<p class="small notice">🆕 {t('trk.updated')}</p>{/if}
   <div class="row">
     <label for="rad" class="inline">{t('trk.radius')}</label>
     <select id="rad" bind:value={radius}>
@@ -114,6 +128,9 @@
   select { width: auto; }
   .small { font-size: 0.88rem; }
   .notice { color: var(--gold-bright); }
+  .modv { font-weight: 700; }
+  .modv.ok { color: #9fd27a; }
+  .modv.old { color: var(--gold-bright); }
   li { margin: 0.35rem 0; }
   code { background: rgba(0, 0, 0, 0.35); padding: 0.1em 0.35em; border-radius: 2px; }
 </style>

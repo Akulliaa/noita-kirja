@@ -42,6 +42,7 @@ Run each file of `supabase/migrations/` **in order** in Supabase → SQL Editor:
 | `011_reads_and_runs.sql` | books read per player (auto by the tracker, button once the spot is explored) + "current run" map; new `track()` with an optional run id (re-download the mod) |
 | `012_play_stats.sql` | game statistics: runs (time played, map covered), deaths and their cause (`track_death()`, re-download the mod), hourly activity for the weekly recap |
 | `013_run_counters.sql` | the game's own run counters (monsters killed, gold, spells cast, kicks, damage taken) per run and per hour, for the animated weekly recap; new `track()` with an optional `p_stats` (re-download the mod) |
+| `014_mod_versions.sql` | which version of the tracker mod each player downloaded (recorded by the Tracker page): "new version" notice on the site, "up to date / old tracker" on Players and Tracker |
 
 Also: Authentication → Sign In / Providers → Email → turn **Confirm email** off.
 The first account created becomes admin.
