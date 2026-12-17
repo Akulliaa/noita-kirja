@@ -17,7 +17,10 @@
   import { cinema, autoRecap } from '../lib/weekly.svelte';
   import RecapCinema from './RecapCinema.svelte';
   import { startModVersions, modStatus, notice, hideNotice } from '../lib/modVersions.svelte';
+  import { installPeek } from '../lib/peek.svelte';
+  import PeekWindow from './PeekWindow.svelte';
 
+  installPeek(); // a map spot, book, note or rune opened from another tab shows in a window above the page
   startTimeOfDay();
   initSound();
   startSecrets();
@@ -116,6 +119,8 @@
     {/if}
     {@render children()}
   </main>
+
+  <PeekWindow />
 
   {#if cinema.open}<RecapCinema />{/if}
 </div>

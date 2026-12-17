@@ -7,9 +7,16 @@
   import { KIND_ICON } from '../lib/noteMeta';
   import MixtureFormula from '../components/MixtureFormula.svelte';
   import { lt } from '../lib/loc';
-  import { isBlurred } from '../lib/reads.svelte';
+  import { startSpoilers, bookHidden, runeHidden, noteVisibleText } from '../lib/spoilers.svelte';
+  import type { Note } from '../lib/types';
 
-  notes.start(); books.start(); glyphs.start();
+  notes.start(); books.start(); glyphs.start(); startSpoilers();
+  // Hidden text (place not explored on my map) is neither shown nor searched: a match would give it away.
+  const noteText = (n: Note) => noteVisibleText(n, lt(n, 'body'));
+  function noteSearchable(n: Note) {
+    const v = noteText(n);
+    return v === lt(n, 'body') ? [n.body, n.body_tr] : [v];
+  }
 
   let q = $state(route.query.get('q') ?? '');
   $effect(() => { q = route.query.get('q') ?? ''; });
@@ -20,9 +27,10 @@
   const res = $derived(needle.length < 2 ? null : {
     elements: alchemy.elements.filter((e) => has(e.name, e.name_tr)),
     mixtures: alchemy.mixtures.filter((m) => has(...m.ingredients.map(elementName), m.no_reaction ? '' : elementName(m.result_id), m.note, m.note_tr)),
-    notes: notes.state.items.filter((n) => has(n.title, n.body, n.title_tr, n.body_tr, n.tags.join(' '))),
-    books: books.state.items.filter((b) => has(b.title, b.content, b.loc_label, b.title_tr, b.content_tr, b.loc_label_tr, b.tags.join(' '))),
-    glyphs: glyphs.state.items.filter((g) => has(g.meaning, g.symbol, g.notes, g.meaning_tr, g.notes_tr)),
+    notes: notes.state.items.filter((n) => has(n.title, n.title_tr, n.tags.join(' '), ...noteSearchable(n))),
+    books: books.state.items.filter((b) => has(b.title, b.loc_label, b.title_tr, b.loc_label_tr, b.tags.join(' '),
+      ...(bookHidden(b) ? [] : [b.content, b.content_tr]))),
+    glyphs: glyphs.state.items.filter((g) => runeHidden(g) ? has(g.symbol) : has(g.meaning, g.symbol, g.notes, g.meaning_tr, g.notes_tr)),
   });
   const total = $derived(res ? Object.values(res).reduce((n, l) => n + l.length, 0) : 0);
 
@@ -53,17 +61,17 @@
   {/if}
   {#if res.notes.length}
     <section class="card"><h2>📜 {t('nav.notes')}</h2>
-      <ul>{#each res.notes as n (n.id)}<li><a href={`#/notes/${n.id}`}>{KIND_ICON[n.kind]} <strong>{lt(n, 'title')}</strong></a><p class="muted snip">{snippet(lt(n, 'body'))}</p></li>{/each}</ul>
+      <ul>{#each res.notes as n (n.id)}<li><a href={`#/notes/${n.id}`}>{KIND_ICON[n.kind]} <strong>{lt(n, 'title')}</strong></a><p class="muted snip">{noteText(n) === null ? '🙈 ' + t('read.hiddenExcerpt') : snippet(noteText(n)!)}</p></li>{/each}</ul>
     </section>
   {/if}
   {#if res.books.length}
     <section class="card"><h2>📚 {t('nav.library')}</h2>
-      <ul>{#each res.books as b (b.id)}<li><a href={`#/library/${b.id}`}><strong>{lt(b, 'title')}</strong></a><p class="muted snip">{isBlurred(b) ? '🙈 ' + t('read.hiddenExcerpt') : snippet(lt(b, 'content'))}</p></li>{/each}</ul>
+      <ul>{#each res.books as b (b.id)}<li><a href={`#/library/${b.id}`}><strong>{lt(b, 'title')}</strong></a><p class="muted snip">{bookHidden(b) ? '🙈 ' + t('read.hiddenExcerpt') : snippet(lt(b, 'content'))}</p></li>{/each}</ul>
     </section>
   {/if}
   {#if res.glyphs.length}
     <section class="card"><h2>🔣 {t('nav.rosetta')}</h2>
-      <div class="row">{#each res.glyphs as g (g.id)}<a class="chip" href={`#/rosetta?g=${g.id}`}>{g.symbol ?? '🖼'} = {lt(g, 'meaning') || '?'}</a>{/each}</div>
+      <div class="row">{#each res.glyphs as g (g.id)}<a class="chip" href={`#/rosetta?g=${g.id}`}>{g.symbol ?? '🖼'} = {runeHidden(g) ? '🙈' : lt(g, 'meaning') || '?'}</a>{/each}</div>
     </section>
   {/if}
 {:else}

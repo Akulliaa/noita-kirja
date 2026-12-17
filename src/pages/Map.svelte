@@ -21,6 +21,13 @@
   import { runs, runGrids, startRuns } from '../lib/runs.svelte';
   import { reads, readOf } from '../lib/reads.svelte';
   import { countInMap, MAP_CELLS } from '../lib/mapMask';
+  import { runeHidden, stepsHidden } from '../lib/spoilers.svelte';
+
+  // As a tab the map follows the URL (#/map?…); in a peek window it gets its own query.
+  let { query = null, onquery = null }: { query?: string | null; onquery?: ((q: string) => void) | null } = $props();
+  const embedded = untrack(() => query !== null);
+  const Q = $derived(query !== null ? new URLSearchParams(query) : route.query);
+  const nav = (qs: string) => (onquery ? onquery(qs) : go(qs ? `/map?${qs}` : '/map'));
 
   startFog(); pins.start(); books.start(); notes.start(); glyphs.start(); startPositions();
   let placeRuneId = $state<string | null>(null);
@@ -30,7 +37,7 @@
   let engine: MapEngine | null = null;
 
   // ---------------- What is shown ----------------
-  const singleId = $derived(route.query.get('player'));
+  const singleId = $derived(Q.get('player'));
   const single = $derived(singleId ? people.get(singleId) ?? null : null);
   const members = $derived(people.state.items.filter((p) => p.role !== 'pending'));
   // Saved in the user's account (see prefs.svelte.ts), so they survive a reload.
@@ -42,13 +49,15 @@
   const showRunes = $derived(prefs.value.map.showRunes);
   const showQuests = $derived(prefs.value.map.showQuests);
   // #/map?quest=<id>: show that quest's route (even if the layer is off) and frame it.
-  const questId = $derived(route.query.get('quest'));
+  const questId = $derived(Q.get('quest'));
   const questSteps = $derived.by(() => {
-    const out: { note: string; title: string; places: ReturnType<typeof questPlaces> }[] = [];
+    const out: { note: string; title: string; places: ReturnType<typeof questPlaces>; hidden: boolean[] }[] = [];
     for (const n of notes.state.items) {
       if (n.kind !== 'quest' || !(showQuests || n.id === questId)) continue;
-      const places = questPlaces(displayQuest(n.body, lt(n, 'body')));
-      if (places.length) out.push({ note: n.id, title: lt(n, 'title'), places });
+      const q = displayQuest(n.body, lt(n, 'body'));
+      const places = questPlaces(q);
+      // steps whose place I haven't explored: the marker stays, its text doesn't
+      if (places.length) out.push({ note: n.id, title: lt(n, 'title'), places, hidden: stepsHidden(n, q.steps) });
     }
     return out;
   });
@@ -194,13 +203,13 @@
       hover: (x, y) => { cursor = { x, y }; },
       view: () => { popup = null; },
     });
-    const qx = Number(route.query.get('x')), qy = Number(route.query.get('y'));
-    if (route.query.has('x') && isFinite(qx) && isFinite(qy)) engine.centerOn(qx, qy, 0.8);
-    const focus = route.query.get('book') ?? route.query.get('rune');
+    const qx = Number(Q.get('x')), qy = Number(Q.get('y'));
+    if (Q.has('x') && isFinite(qx) && isFinite(qy)) engine.centerOn(qx, qy, 0.8);
+    const focus = Q.get('book') ?? Q.get('rune');
     if (focus) { engine.focus = focus; setTimeout(() => { if (engine?.focus === focus) { engine.focus = null; engine.draw(); } }, 8000); }
-    const place = route.query.get('place');
+    const place = Q.get('place');
     if (place && isAdmin()) { placeBookId = place; tool = 'place'; }
-    const placeR = route.query.get('placeRune');
+    const placeR = Q.get('placeRune');
     if (placeR && isAdmin()) { placeRuneId = placeR; tool = 'place'; }
     return () => { engine?.destroy(); engine = null; if (urlTimer) clearTimeout(urlTimer); };
   });
@@ -221,7 +230,7 @@
       .filter((id) => src.has(id))
       .map((id) => ({ color: colors[id] ?? '#c8a44d', path: outlinePath(src.get(id)!) }));
     engine.draw();
-    if (!fitted && fog.loaded && (!only || runs.loaded) && !untrack(() => route.query.has('x') || route.query.has('quest'))) {
+    if (!fitted && fog.loaded && (!only || runs.loaded) && !untrack(() => Q.has('x') || Q.has('quest'))) {
       fitted = true;
       const b = boundsOf(engine.union, CELL) ?? (only ? boundsOf(unionOf(vis), CELL) : null);
       if (b) engine.fit(b);
@@ -251,7 +260,7 @@
       const stoneId = [...glyphs.state.items].sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at))[0]?.id;
       for (const g of glyphs.state.items)
         if (g.id !== stoneId && g.loc_x !== null && g.loc_y !== null)
-          list.push({ id: g.id, x: g.loc_x, y: g.loc_y, icon: '🔣', title: excerpt(lt(g, 'meaning'), 28) || '?', kind: 'rune' });
+          list.push({ id: g.id, x: g.loc_x, y: g.loc_y, icon: '🔣', title: runeHidden(g) ? '🙈' : excerpt(lt(g, 'meaning'), 28) || '?', kind: 'rune' });
     }
     const routes: { color: string; points: { x: number; y: number }[] }[] = [];
     for (const q of questSteps) {
@@ -259,7 +268,7 @@
       routes.push({ color: dim ? 'rgba(226,180,80,0.35)' : '#e2b450', points: q.places });
       for (const p of q.places) list.push({
         id: `quest:${q.note}:${p.step}`, x: p.x, y: p.y, icon: String(p.step + 1), kind: 'quest',
-        title: excerpt(p.label || p.title, 28), color: p.done ? '#9fd27a' : dim ? '#8f7232' : '#e2b450',
+        title: q.hidden[p.step] ? '🙈' : excerpt(p.label || p.title, 28), color: p.done ? '#9fd27a' : dim ? '#8f7232' : '#e2b450',
       });
     }
     if (engine) engine.routes = routes;
@@ -315,10 +324,10 @@
     const b = boundsOf(engine.union, CELL);
     if (b) engine.fit(b); else flash(t(runOnly ? 'map.run.nothing' : 'map.nothing'));
   }
-  function setSingle(id: string | null) { go(id ? `/map?player=${id}` : '/map'); }
+  function setSingle(id: string | null) { nav(id ? `player=${id}` : ''); }
 </script>
 
-<div class="mapwrap">
+<div class="mapwrap" class:embedded>
   <canvas bind:this={canvas} class:brush={tool === 'reveal' || tool === 'hide'} class:cross={tool === 'pin' || tool === 'place'}></canvas>
 
   <!-- ===== Side panel ===== -->
@@ -355,7 +364,7 @@
       {#if focusedQuest}
         <div class="qfocus">
           <a href={`#/notes/${focusedQuest.id}`}>🎯 {lt(focusedQuest, 'title')}</a>
-          <button class="small ghost" title={t('quest.showAll')} onclick={() => go('/map')}>✕</button>
+          <button class="small ghost" title={t('quest.showAll')} onclick={() => nav(singleId ? `player=${singleId}` : '')}>✕</button>
         </div>
       {/if}
       {#if auth.profile && positions.items[auth.profile.id]}
@@ -451,7 +460,7 @@
       {#if popup.m.kind === 'rune'}
         {@const g = glyphs.get(popup.m.id)}
         {#if g?.image_path}<div class="runepic"><StorageImage path={g.image_path} pixel alt="" /></div>{/if}
-        <strong class="runetr">🔣 {excerpt(lt(g, 'meaning'), 140) || '?'}</strong>
+        <strong class="runetr">🔣 {g && runeHidden(g) ? '🙈 ' + t('spoil.step') : excerpt(lt(g, 'meaning'), 140) || '?'}</strong>
         <div class="row">
           <a class="btn small" href={`#/rosetta?g=${popup.m.id}`}>{t('map.openRune')}</a>
           {#if isAdmin()}<button class="small" onclick={() => { placeRuneId = popup!.m.id; placeBookId = null; tool = 'place'; popup = null; }}>↔ {t('map.move')}</button>{/if}
@@ -459,10 +468,12 @@
       {:else if popup.m.kind === 'quest'}
         {@const [, qid, qstep] = popup.m.id.split(':')}
         {@const qn = notes.get(qid)}
-        {@const qs = qn ? displayQuest(qn.body, lt(qn, 'body')).steps[Number(qstep)] : undefined}
+        {@const qsteps = qn ? displayQuest(qn.body, lt(qn, 'body')).steps : []}
+        {@const qs = qsteps[Number(qstep)]}
+        {@const qhid = qn ? !!stepsHidden(qn, qsteps)[Number(qstep)] : false}
         <span class="muted small">🎯 {lt(qn, 'title')}</span>
-        <strong>{t('quest.step', { n: Number(qstep) + 1 })} — {qs?.title ?? ''}</strong>
-        {#if popup.m.title && popup.m.title !== qs?.title}<span class="small">📍 {popup.m.title}</span>{/if}
+        <strong>{t('quest.step', { n: Number(qstep) + 1 })} — {qhid ? '🙈 ' + t('spoil.step') : qs?.title ?? ''}</strong>
+        {#if !qhid && popup.m.title && popup.m.title !== qs?.title}<span class="small">📍 {popup.m.title}</span>{/if}
         <div class="row">
           <a class="btn small" href={`#/notes/${qid}?step=${Number(qstep) + 1}`}>{t('quest.openStep')}</a>
           {#if questId !== qid}<a class="btn small" href={`#/map?quest=${qid}`}>🗺️ {t('quest.showRoute')}</a>{/if}
@@ -513,6 +524,7 @@
 
 <style>
   .mapwrap { position: relative; height: 100vh; overflow: hidden; background: #000; }
+  .mapwrap.embedded { height: 100%; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
   canvas:active { cursor: grabbing; }
   canvas.brush { cursor: none; }

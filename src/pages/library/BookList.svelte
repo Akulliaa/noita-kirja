@@ -8,9 +8,12 @@
   import MapLink from '../../components/MapLink.svelte';
   import { lt } from '../../lib/loc';
   import { buildSeries, seriesOf } from '../../lib/series';
-  import { myRead, isBlurred, readCount } from '../../lib/reads.svelte';
+  import { myRead, readCount } from '../../lib/reads.svelte';
   import { auth } from '../../lib/auth.svelte';
   import { prefs, setLibraryPrefs } from '../../lib/prefs.svelte';
+  import { startSpoilers, bookHidden } from '../../lib/spoilers.svelte';
+
+  startSpoilers();
 
   let search = $state('');
   let tag = $state('');
@@ -24,7 +27,9 @@
       (!tag || b.tags.includes(tag)) &&
       (located === 'all' || (located === 'yes') === (b.loc_x !== null)) &&
       (readF === 'all' || (readF === 'read') === !!myRead(b.id)) &&
-      (!q || [b.title, b.content, b.loc_label ?? '', b.title_tr ?? '', b.content_tr ?? '', b.loc_label_tr ?? '', b.tags.join(' ')].join(' ').toLowerCase().includes(q)));
+      // the text of a book I haven't discovered isn't searched (a match would give it away)
+      (!q || [b.title, b.title_tr ?? '', b.loc_label ?? '', b.loc_label_tr ?? '', b.tags.join(' '), ...(bookHidden(b) ? [] : [b.content, b.content_tr ?? ''])]
+        .join(' ').toLowerCase().includes(q)));
   });
   const allSeries = $derived(buildSeries(books.state.items));
   const fmt = (s: string) => new Date(s).toLocaleDateString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
@@ -76,7 +81,7 @@
         <div class="spine"></div>
         <div class="body">
           <h3>{lt(b, 'title')}{#if ser}<span class="volbadge" title={t('lib.volume', { n: ser.volume })}>📖 {ser.volume}/{ser.series.pages.length}</span>{/if}{#if myRead(b.id)}<span class="readbadge" title={t('read.badge')}>✓</span>{/if}</h3>
-          {#if isBlurred(b)}
+          {#if bookHidden(b)}
             <p class="ex hidden">🙈 {t('read.hiddenExcerpt')}</p>
           {:else}
             <p class="ex">{excerpt(lt(b, 'content'), 150) || '…'}</p>

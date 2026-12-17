@@ -15,14 +15,12 @@
   import type { Confidence, Glyph } from '../lib/types';
   import StorageImage from '../components/StorageImage.svelte';
   import Markdown from '../components/Markdown.svelte';
-  import MapLink from '../components/MapLink.svelte';
+  import RuneView from '../components/RuneView.svelte';
+  import { CONF, CONF_COLOR } from '../lib/runeMeta';
+  import { startSpoilers, runeHidden, hiding } from '../lib/spoilers.svelte';
+  import { setLibraryPrefs } from '../lib/prefs.svelte';
 
-  glyphs.start();
-
-  const CONF: Confidence[] = ['unknown', 'guess', 'likely', 'sure'];
-  const CONF_COLOR: Record<Confidence, string> = {
-    unknown: '#7d6e78', guess: '#ff8a3d', likely: '#5fd3ff', sure: '#8dff6a',
-  };
+  glyphs.start(); startSpoilers();
 
   const sorted = $derived([...glyphs.state.items].sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)));
   const stone = $derived(sorted[0] ?? null);
@@ -34,7 +32,8 @@
     const q = search.trim().toLowerCase();
     return texts.filter((g) =>
       (conf === 'all' || g.confidence === conf) &&
-      (!q || [g.meaning, g.meaning_tr ?? '', g.symbol ?? '', g.notes, g.notes_tr ?? ''].join(' ').toLowerCase().includes(q)));
+      // a hidden text is only found by its symbol (searching its words would give it away)
+      (!q || (runeHidden(g) ? [g.symbol ?? ''] : [g.meaning, g.meaning_tr ?? '', g.symbol ?? '', g.notes, g.notes_tr ?? '']).join(' ').toLowerCase().includes(q)));
   });
   const stats = $derived(Object.fromEntries(CONF.map((c) => [c, texts.filter((g) => g.confidence === c).length])));
 
@@ -213,7 +212,12 @@
   <span class="spacer"></span>
   {#if isAdmin() && stone}<button class="primary" onclick={() => openNew('text')}>＋ {t('ros.newText')}</button>{/if}
 </div>
-<p class="muted intro">{t('ros.textsIntro')}</p>
+<div class="row introrow">
+  <p class="muted intro">{t('ros.textsIntro')}</p>
+  <span class="spacer"></span>
+  <label class="check hidepref"><input type="checkbox" checked={hiding()}
+    onchange={(e) => setLibraryPrefs({ blurUnread: e.currentTarget.checked })} /> 🙈 {t('read.blurOption')}</label>
+</div>
 
 <div class="row filters">
   <input class="grow" bind:value={search} placeholder={'🔍 ' + t('ros.search')} />
@@ -239,7 +243,11 @@
               {#if g.image_path}<StorageImage path={g.image_path} pixel alt="" />{:else}<span class="sym">{g.symbol}</span>{/if}
               {#if g.loc_x !== null}<span class="pinned" title={t('lib.located')}>📍</span>{/if}
             </span>
-            <span class="tr" class:unknown={!g.meaning}>{g.meaning ? excerpt(lt(g, 'meaning'), 60) : '?'}</span>
+            {#if runeHidden(g)}
+              <span class="tr unknown" title={t('spoil.rune')}>🙈</span>
+            {:else}
+              <span class="tr" class:unknown={!g.meaning}>{g.meaning ? excerpt(lt(g, 'meaning'), 60) : '?'}</span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -313,15 +321,7 @@
           </div>
         </form>
       {:else if selected}
-        <button class="viewpic" onclick={() => selected.image_path && openZoom(selected.image_path)} title={t('ros.fullscreen')}>
-          {#if selected.image_path}<StorageImage path={selected.image_path} pixel class="big" />
-          {:else}<span class="sym huge">{selected.symbol}</span>{/if}
-        </button>
-        <span class="badge" style:color={CONF_COLOR[selected.confidence]}>{t(`conf.${selected.confidence}` as Key)}</span>
-        <h3 class="trtitle">{t('ros.translation')}</h3>
-        {#if selected.meaning}<p class="translation">{lt(selected, 'meaning')}</p>{:else}<p class="muted">?</p>{/if}
-        <div class="row"><MapLink x={selected.loc_x} y={selected.loc_y} rune={selected.id} /></div>
-        {#if selected.notes.trim()}<div class="divider"></div><Markdown source={lt(selected, 'notes')} />{/if}
+        <RuneView g={selected} onzoom={openZoom} />
         {#if isAdmin()}
           <div class="divider"></div>
           <div class="row">
@@ -386,7 +386,6 @@
   .pic :global(img) { max-width: 92%; max-height: 84px; image-rendering: pixelated; }
   .pinned { position: absolute; top: 3px; right: 4px; font-size: 0.85rem; filter: drop-shadow(1px 1px 0 #000); }
   .sym { font-size: 2.2rem; color: var(--gold-bright); }
-  .sym.huge { font-size: 5rem; }
   .tr {
     padding: 0.35rem 0.45rem; font-weight: 500; font-size: 0.88rem; line-height: 1.25; text-align: left;
     border-top: 2px solid var(--c); min-height: 2.6em; word-break: break-word;
@@ -395,14 +394,10 @@
 
   .panel { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
   .panel h2 { margin: 0; }
-  .viewpic {
-    display: grid; place-items: center; width: 100%; padding: 0.8rem; margin: 0.8rem 0; cursor: zoom-in;
-    background: radial-gradient(circle, #241a2e, #07050b); border-image-source: var(--px-stone); box-shadow: inset 0 4px 0 rgba(0, 0, 0, 0.5);
-  }
-  .viewpic:active { transform: none; }
   .panel :global(img.big) { max-width: 100%; max-height: 260px; min-width: 120px; image-rendering: pixelated; }
-  .trtitle { margin: 0.9rem 0 0.3rem; color: var(--gold); font-size: 0.95rem; }
-  .translation { margin: 0 0 0.6rem; font-size: 1.15rem; white-space: pre-wrap; color: #fff3d6; }
+  .introrow { gap: 0.6rem; }
+  .hidepref { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0.3rem 0 0; font-size: 0.88rem; color: var(--text-dim); cursor: pointer; }
+  .hidepref input { width: auto; }
   .drop {
     display: grid; justify-items: center; gap: 0.5rem; padding: 1rem; margin-top: 0.8rem; text-align: center;
     border: 2px dashed var(--stone-4); background: rgba(0, 0, 0, 0.25);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { supabase } from '../../lib/supabase';
-  import { books } from '../../lib/stores';
+  import { books, notes } from '../../lib/stores';
   import { personName } from '../../lib/live.svelte';
   import { isAdmin } from '../../lib/auth.svelte';
   import { go } from '../../lib/router.svelte';
@@ -11,14 +11,20 @@
   import { onMount } from 'svelte';
   import { sfx } from '../../lib/sound.svelte';
   import { buildSeries, seriesOf } from '../../lib/series';
-  import { myRead, isBlurred, spotExplored, setRead } from '../../lib/reads.svelte';
+  import { myRead, spotExplored, setRead } from '../../lib/reads.svelte';
   import { fog } from '../../lib/fogStore.svelte';
   import { prefs, setLibraryPrefs } from '../../lib/prefs.svelte';
+  import { startSpoilers, bookHidden, shown } from '../../lib/spoilers.svelte';
+  import { peek } from '../../lib/peek.svelte';
   let showOriginal = $state(false);
   const f = (field: string) => (book ? (showOriginal ? (book as any)[field] ?? '' : lt(book, field)) : '');
 
-  let { id }: { id: string } = $props();
+  // embedded = shown in a peek window: no "back" link, other volumes open in the window (onopen)
+  let { id, embedded = false, onopen = null }: { id: string; embedded?: boolean; onopen?: ((id: string) => void) | null } = $props();
   const book = $derived(books.get(id));
+  startSpoilers(); notes.start();
+  // notes pointing to this book (migration 016)
+  const aboutNotes = $derived(notes.state.items.filter((n) => n.book_ids?.includes(id)));
 
   // ---- Read in the game? ----
   const mine = $derived(myRead(id));
@@ -44,9 +50,8 @@
     if (e) readErr = ERR[e] ? t(ERR[e]) : e;
     else if (read) sfx('stamp');
   }
-  // "blur unread books": the text stays hidden until read, or until "show anyway"
-  let peek = $state<string | null>(null);
-  const blurred = $derived(!!book && isBlurred(book) && peek !== id);
+  // the text stays blurred until read / its spot is explored on my map, or "show anyway"
+  const blurred = $derived(!!book && bookHidden(book));
 
   // Two-page spread: text on the left page, screenshots as illustrations on the right.
   const IMG = /!\[[^\]]*\]\([^)]*\)/g;
@@ -66,10 +71,12 @@
     sfx('page');
     if (!page) blank = n;
     else if (page.id === id) blank = null;
+    else if (onopen) onopen(page.id);
     else go(`/library/${page.id}`);
   }
   function onKey(e: KeyboardEvent) {
     if (!series || (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (!embedded && peek.stack.length) return; // a window is open above this page: the keys are its
     if (e.key === 'ArrowLeft') openVolume(vol - 1);
     else if (e.key === 'ArrowRight') openVolume(vol + 1);
   }
@@ -84,7 +91,7 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
-<a class="back" href="#/library">← {t('nav.library')}</a>
+{#if !embedded}<a class="back" href="#/library">← {t('nav.library')}</a>{/if}
 
 {#if !books.state.loaded}
   <p class="muted">{t('common.loading')}</p>
@@ -144,7 +151,7 @@
     {#if blurred}
       <div class="veil">
         <p>🙈 {t('read.blurred')}</p>
-        <button class="small" onclick={() => (peek = id)}>{t('read.showAnyway')}</button>
+        <button class="small" onclick={() => shown.add(id)}>{t('read.showAnyway')}</button>
       </div>
     {/if}
     <div class="text" class:blurred>
@@ -156,6 +163,13 @@
       {/if}
       {#if text}<Markdown source={text} />{:else if !pictures.length}<p>{t('md.empty')}</p>{/if}
     </div>
+    {#if aboutNotes.length}
+      <div class="sep"></div>
+      <div class="about">
+        <span class="lbl">📜 {t('lib.aboutNotes')}</span>
+        {#each aboutNotes as n (n.id)}<a class="notechip" href={`#/notes/${n.id}`}>{lt(n, 'title')}</a>{/each}
+      </div>
+    {/if}
   </article>
   {#if pictures.length}
     <aside class="parchment page right">
@@ -226,4 +240,8 @@
   .text { font-size: 1.08rem; }
   .text :global(.md) { color: var(--ink); }
   .page :global(.maplink) { background: #2f5a7a; color: #fff; border-color: #2f5a7a; }
+  .about { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.92rem; }
+  .about .lbl { color: var(--ink-soft); margin-right: 0.2rem; }
+  .notechip { padding: 0.1rem 0.55rem; border: 1px solid var(--parchment-3, #b89a66); color: #5a2e1a; text-decoration: none; background: rgba(255, 255, 255, 0.25); }
+  .notechip:hover { border-color: #5a2e1a; }
 </style>

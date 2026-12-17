@@ -16,10 +16,22 @@
   import WaxSeal from '../../components/WaxSeal.svelte';
   import { takeStamp, reducedMotion } from '../../lib/fx';
   import { sfx } from '../../lib/sound.svelte';
+  import { route } from '../../lib/router.svelte';
+  import { startSpoilers, noteHidden, stepsHidden, linkedBooks, bookHidden, shown } from '../../lib/spoilers.svelte';
+  import { myRead } from '../../lib/reads.svelte';
+  import { parseQuest } from '../../lib/quest';
   let showOriginal = $state(false);
 
-  let { id }: { id: string } = $props();
+  // embedded = shown in a peek window (no "back" link; the step comes from the window)
+  let { id, embedded = false, step = null }: { id: string; embedded?: boolean; step?: number | null } = $props();
   const note = $derived(notes.get(id));
+  const goStep = $derived(embedded ? step : Number(route.query.get('step')) || null);
+
+  startSpoilers();
+  const isQuest = $derived(!!note && note.kind === 'quest' && hasSteps(note.body));
+  const hidden = $derived(!!note && noteHidden(note));
+  const someStepsHidden = $derived(!!note && isQuest && !hidden && stepsHidden(note, parseQuest(note.body).steps).some(Boolean));
+  const books = $derived(linkedBooks(note));
 
   // Wax seal on confirmed / done notes; pressed with an animation when it just became so
   // (saved from the editor, ticked in the quest view, or changed live by someone else).
@@ -68,7 +80,7 @@
     new Date(s).toLocaleString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 </script>
 
-<a class="back" href="#/notes">← {t('nav.notes')}</a>
+{#if !embedded}<a class="back" href="#/notes">← {t('nav.notes')}</a>{/if}
 
 {#if !notes.state.loaded}
   <p class="muted">{t('common.loading')}</p>
@@ -122,7 +134,7 @@
           {#if picked}
             <div class="old">
               <h3>{picked.title}</h3>
-              <Markdown source={picked.body} />
+              <div class:blurred={hidden || someStepsHidden}><Markdown source={picked.body} /></div>
             </div>
           {/if}
         {/if}
@@ -136,11 +148,32 @@
         <button class="ghost small" onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? t('tr.showTranslation') : t('tr.showOriginal')}</button>
       </p>
     {/if}
-    {#if note.kind === 'quest' && hasSteps(note.body)}
-      <QuestView {note} {showOriginal} />
-    {:else if note.body.trim()}<Markdown source={showOriginal ? note.body : lt(note, 'body')} />{:else}<p class="muted">{t('md.empty')}</p>{/if}
+    {#if hidden || someStepsHidden}
+      <div class="veil">
+        <span>🙈 {t(hidden ? 'spoil.note' : 'spoil.steps')}</span>
+        <button class="small" onclick={() => shown.add(note.id)}>{t('read.showAnyway')}</button>
+      </div>
+    {/if}
+    {#if isQuest}
+      <QuestView {note} {showOriginal} step={goStep} />
+    {:else if note.body.trim()}
+      <div class:blurred={hidden} aria-hidden={hidden}><Markdown source={showOriginal ? note.body : lt(note, 'body')} /></div>
+    {:else}<p class="muted">{t('md.empty')}</p>{/if}
     {#if note.kind === 'quest' && !hasSteps(note.body) && isAdmin()}
       <p class="muted small tip">💡 {t('quest.tip')} <a href={`#/notes/${note.id}/edit`}>{t('alc.edit')}</a></p>
+    {/if}
+
+    {#if books.length}
+      <section class="linked">
+        <h3>📚 {t('notes.books')}</h3>
+        <div class="row">
+          {#each books as b (b.id)}
+            <a class="bookchip" href={`#/library/${b.id}`} title={bookHidden(b) ? t('read.hiddenExcerpt') : ''}>
+              📖 {lt(b, 'title')}{#if myRead(b.id)}<span class="readok"> ✓</span>{:else if bookHidden(b)}<span> 🙈</span>{/if}
+            </a>
+          {/each}
+        </div>
+      </section>
     {/if}
   </article>
 {/if}
@@ -163,5 +196,16 @@
   .tip { margin-top: 1rem; }
   .old { margin-top: 0.8rem; padding: 0.8rem; background: rgba(0, 0, 0, 0.2); border-radius: 2px; opacity: 0.9; }
   header.sealed { padding-right: 90px; }
+  .veil { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0 0 0.8rem; color: var(--text-dim); font-style: italic; }
+  .blurred { filter: blur(7px); user-select: none; pointer-events: none; }
+  .linked { margin-top: 1.4rem; padding-top: 0.8rem; border-top: 1px solid rgba(212, 175, 85, 0.25); }
+  .linked h3 { margin: 0 0 0.5rem; font-size: 1rem; color: var(--gold); }
+  .linked .row { gap: 0.45rem; }
+  .bookchip {
+    display: inline-flex; align-items: center; padding: 0.2rem 0.65rem; text-decoration: none; font-size: 0.92rem;
+    background: var(--parchment, #e8d7b0); color: var(--ink); border: 1px solid var(--gold-dim); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+  }
+  .bookchip:hover { border-color: var(--gold-bright); transform: translateY(-1px); }
+  .readok { color: #3f6b22; font-weight: 700; }
   .sealpos { position: absolute; top: 14px; right: 18px; z-index: 3; pointer-events: none; }
 </style>

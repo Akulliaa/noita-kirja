@@ -45,6 +45,7 @@ export interface Note {
   lang: Lang;
   status: NoteStatus;
   tags: string[];
+  book_ids?: string[]; // linked books (migration 016; missing before it is run)
   created_by: string | null;
   updated_by: string | null;
   created_at: string;

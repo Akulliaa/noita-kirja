@@ -10,8 +10,14 @@ and a fog-of-war map that each player reveals by exploring (automatically, with 
 - Username + password accounts (no email). New accounts wait for admin approval.
 - Roles: **admin** (edit everything) and **reader** (read-only, can still track their own map).
 - Elements & mixtures with 2+ ingredients, untested-pairs helper, merge duplicates.
-- Notes (quests / theories / misc) with status, tags, images (paste a screenshot), history & restore.
+- Notes (quests / theories / misc) with status, tags, images (paste a screenshot), history & restore,
+  linked books.
 - Library of books with a location on the map; Rosetta Stone of glyphs with confidence levels.
+- No spoilers from the others' discoveries: the text of notes, quest steps, books and runic texts
+  stays blurred until the player's own map covers their place (titles stay readable, alchemy is
+  never hidden; a personal option and a "show anyway" button).
+- A map spot, quest route, book, note or runic text opened from another tab shows in a window
+  above the current page (stackable, "open in its tab" for the full page).
 - Map on noitamap tiles with black fog, per-player maps, global map with a colored outline per player,
   pins, book markers, live player dots. Tiles of unexplored areas are never downloaded.
 - Tracker mod for Noita (works with Entangled Worlds) that reveals the map as you play.
@@ -44,6 +50,7 @@ Run each file of `supabase/migrations/` **in order** in Supabase → SQL Editor:
 | `013_run_counters.sql` | the game's own run counters (monsters killed, gold, spells cast, kicks, damage taken) per run and per hour, for the animated weekly recap; new `track()` with an optional `p_stats` (re-download the mod) |
 | `014_mod_versions.sql` | which version of the tracker mod each player downloaded (recorded by the Tracker page): "new version" notice on the site, "up to date / old tracker" on Players and Tracker |
 | `015_run_time.sql` | a run's time stops at its end: removes the time counted while past games stayed open on the end screen; a run continued later (even after playing another one) stays one run (new `track()`, re-download the mod) |
+| `016_note_books.sql` | books linked to a note (picked in the note editor; "notes about this book" on the book page) |
 
 Also: Authentication → Sign In / Providers → Email → turn **Confirm email** off.
 The first account created becomes admin.

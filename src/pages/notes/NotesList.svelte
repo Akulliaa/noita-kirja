@@ -6,9 +6,20 @@
   import { excerpt } from '../../lib/markdown';
   import { lt } from '../../lib/loc';
   import { KINDS, KIND_ICON, STATUSES } from '../../lib/noteMeta';
-  import type { NoteKind, NoteStatus } from '../../lib/types';
+  import type { Note, NoteKind, NoteStatus } from '../../lib/types';
   import StatusBadge from '../../components/StatusBadge.svelte';
   import { parseQuest } from '../../lib/quest';
+  import { startSpoilers, noteVisibleText, hiding } from '../../lib/spoilers.svelte';
+  import { setLibraryPrefs } from '../../lib/prefs.svelte';
+
+  startSpoilers();
+  // what I may read of a note (null = all hidden: its places aren't explored on my map)
+  const visibleOf = (n: Note) => noteVisibleText(n, lt(n, 'body'));
+  // text searched: both languages when nothing is hidden, else only what I may read (a match would give it away)
+  function searchable(n: Note) {
+    const v = visibleOf(n);
+    return v === lt(n, 'body') ? `${n.body} ${n.body_tr ?? ''}` : v ?? '';
+  }
 
   const stepsOf = (body: string) => {
     const q = parseQuest(body);
@@ -27,7 +38,7 @@
       (kind === 'all' || n.kind === kind) &&
       (status === 'all' || n.status === status) &&
       (!tag || n.tags.includes(tag)) &&
-      (!q || [n.title, n.body, n.title_tr ?? '', n.body_tr ?? '', n.tags.join(' ')].join(' ').toLowerCase().includes(q)));
+      (!q || [n.title, n.title_tr ?? '', n.tags.join(' '), searchable(n)].join(' ').toLowerCase().includes(q)));
   });
   const count = (k: NoteKind | 'all') => notes.state.items.filter((n) => k === 'all' || n.kind === k).length;
   const fmt = (s: string) => new Date(s).toLocaleDateString(i18n.lang === 'fr' ? 'fr-FR' : 'en-GB');
@@ -58,6 +69,12 @@
   </select>
 </div>
 
+<div class="row prefsrow">
+  <span class="spacer"></span>
+  <label class="check" title={t('spoil.help')}><input type="checkbox" checked={hiding()}
+    onchange={(e) => setLibraryPrefs({ blurUnread: e.currentTarget.checked })} /> 🙈 {t('read.blurOption')}</label>
+</div>
+
 {#if notes.state.error}<p class="error">{notes.state.error}</p>{/if}
 {#if !notes.state.loaded}
   <p class="muted">{t('common.loading')}</p>
@@ -71,7 +88,11 @@
           <span class="kind" title={t(`kind.${n.kind}` as Key)}>{KIND_ICON[n.kind]}</span>
           <h3>{lt(n, 'title')}</h3>
         </div>
-        <p class="ex muted">{excerpt(lt(n, 'body')) || '…'}</p>
+        {#if visibleOf(n) === null}
+          <p class="ex muted">🙈 {t('read.hiddenExcerpt')}</p>
+        {:else}
+          <p class="ex muted">{excerpt(visibleOf(n) ?? '') || '…'}</p>
+        {/if}
         <div class="row foot">
           <StatusBadge status={n.status} />
           {#if n.kind === 'quest'}
@@ -95,7 +116,10 @@
   .tabs button { background: transparent; color: var(--text-dim); }
   .tabs button.on { background: rgba(212, 175, 85, 0.2); color: var(--gold-bright); border-color: var(--gold); }
   .tabs span { font-size: 0.8rem; opacity: 0.7; }
-  .filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0.6rem; margin-bottom: 1rem; }
+  .filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0.6rem; margin-bottom: 0.4rem; }
+  .prefsrow { margin-bottom: 1rem; }
+  .check { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; color: var(--text-dim); font-size: 0.88rem; }
+  .check input { width: auto; }
   @media (max-width: 700px) { .filters { grid-template-columns: 1fr; } }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1rem; }
   .note { display: flex; flex-direction: column; gap: 0.4rem; text-decoration: none; color: var(--text); transition: transform 0.12s, border-color 0.12s; }

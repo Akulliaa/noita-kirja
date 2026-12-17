@@ -3,7 +3,6 @@
 import { supabase } from './supabase';
 import { liveChannel } from './realtime';
 import { auth } from './auth.svelte';
-import { prefs } from './prefs.svelte';
 import { fog, grids } from './fogStore.svelte';
 import { CELL, CHUNK, fromHex, getCell } from './fog';
 import { sfx } from './sound.svelte';
@@ -63,13 +62,6 @@ export const readOf = (player: string | null | undefined, book: string): BookRea
   player ? reads.by[player]?.[book] : undefined;
 export const myRead = (book: string) => readOf(auth.profile?.id, book);
 export const readCount = (player: string) => Object.keys(reads.by[player] ?? {}).length;
-
-/** Hide this book's text? (option on and not read by me yet; hidden until we know) */
-export function isBlurred(book: Book) {
-  if (!prefs.value.library.blurUnread) return false;
-  if (!reads.loaded) return true;
-  return !myRead(book.id);
-}
 
 /** Is the book's spot explored on my map? Uses the loaded map, else fetches just that chunk. */
 export async function spotExplored(book: Book): Promise<boolean> {

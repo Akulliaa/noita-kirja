@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { supabase } from '../../lib/supabase';
-  import { notes } from '../../lib/stores';
+  import { notes, books } from '../../lib/stores';
+  import { lt } from '../../lib/loc';
   import { go } from '../../lib/router.svelte';
   import { t, i18n, type Key } from '../../lib/i18n.svelte';
   import { KINDS, KIND_ICON, STATUSES, STATUS_ICON } from '../../lib/noteMeta';
@@ -21,7 +22,16 @@
   let status = $state<NoteStatus>(existing?.status ?? 'idea');
   let tags = $state<string[]>([...(existing?.tags ?? [])]);
   let body = $state(existing?.body ?? '');
+  let bookIds = $state<string[]>([...(existing?.book_ids ?? [])]);
   let saving = $state(false);
+  books.start();
+  const pickable = $derived(books.state.items.filter((b) => !bookIds.includes(b.id))
+    .map((b) => ({ id: b.id, title: lt(b, 'title') })).sort((a, b) => a.title.localeCompare(b.title)));
+  function addBook(e: Event & { currentTarget: HTMLSelectElement }) {
+    const v = e.currentTarget.value;
+    if (v && !bookIds.includes(v)) bookIds = [...bookIds, v];
+    e.currentTarget.value = '';
+  }
   // Quests are edited step by step by default; "raw text" shows the underlying markdown.
   let raw = $state(false);
   const lang = untrack(() => existing?.lang ?? i18n.lang);
@@ -29,8 +39,8 @@
   let manual = $state<string[]>([]);
   let err = $state('');
 
-  const initial = untrack(() => JSON.stringify({ title, kind, status, tags, body }));
-  const dirty = $derived(JSON.stringify({ title, kind, status, tags, body }) !== initial);
+  const initial = untrack(() => JSON.stringify({ title, kind, status, tags, body, bookIds }));
+  const dirty = $derived(JSON.stringify({ title, kind, status, tags, body, bookIds }) !== initial);
   const allTags = $derived([...new Set(notes.state.items.flatMap((n) => n.tags))].sort());
 
   $effect(() => {
@@ -45,13 +55,15 @@
     if (!title.trim()) return (err = t('notes.err.title'));
     saving = true;
     const row: Record<string, any> = { title: title.trim(), kind, status, tags, body, lang };
+    // linked books need migration 016: not sent while the column doesn't exist and none is picked
+    if (bookIds.length || notes.state.items.some((n) => 'book_ids' in n)) row.book_ids = bookIds;
     for (const f of manual) row[`${f}_tr`] = tr[f]?.trim() || null;
     await addTranslations(row, ['title', 'body'], lang, existing ?? null, manual);
     const res = id
       ? await supabase.from('notes').update(row).eq('id', id).select().single()
       : await supabase.from('notes').insert(row).select().single();
     saving = false;
-    if (res.error) return (err = t('common.error', { msg: res.error.message }));
+    if (res.error) return (err = res.error.message.includes('book_ids') ? t('notes.err.migration') : t('common.error', { msg: res.error.message }));
     const saved = res.data as Note;
     const i = notes.state.items.findIndex((n) => n.id === saved.id);
     if (i >= 0) notes.state.items[i] = saved; else notes.state.items.unshift(saved);
@@ -97,6 +109,21 @@
     </div>
   </div>
 
+  <label for="books">📚 {t('notes.books')}</label>
+  <div class="row booksel">
+    {#each bookIds as bid (bid)}
+      {@const b = books.get(bid)}
+      <span class="bookchip">📖 {b ? lt(b, 'title') : '?'}
+        <button type="button" class="ghost x" title={t('notes.unlinkBook')} aria-label={t('notes.unlinkBook')}
+          onclick={() => (bookIds = bookIds.filter((x) => x !== bid))}>✕</button>
+      </span>
+    {/each}
+    <select id="books" value="" onchange={addBook} disabled={!pickable.length}>
+      <option value="">{t('notes.addBook')}</option>
+      {#each pickable as b (b.id)}<option value={b.id}>{b.title}</option>{/each}
+    </select>
+  </div>
+
   {#if kind === 'quest'}
     <div class="row bodyhead">
       <span class="lbl">{t('notes.body')}</span>
@@ -137,4 +164,11 @@
   .lbl { color: var(--text-dim); }
   .modes { display: flex; gap: 0.2rem; }
   .modes .on { border-color: var(--gold-bright); background: rgba(212, 175, 85, 0.25); }
+  .booksel { gap: 0.4rem; }
+  .booksel select { width: auto; min-width: 14rem; flex: 1; max-width: 26rem; }
+  .bookchip {
+    display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.2rem 0.15rem 0.6rem; font-size: 0.92rem;
+    background: var(--parchment, #e8d7b0); color: var(--ink); border: 1px solid var(--gold-dim);
+  }
+  .bookchip .x { padding: 0 0.35rem; font-size: 0.8rem; color: var(--ink); border: none; background: none; }
 </style>

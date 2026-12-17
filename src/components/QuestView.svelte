@@ -5,17 +5,21 @@
   import { notes } from '../lib/stores';
   import { isAdmin } from '../lib/auth.svelte';
   import { t } from '../lib/i18n.svelte';
-  import { route } from '../lib/router.svelte';
   import { lt } from '../lib/loc';
   import { displayQuest, questPlaces, toggleStepIn } from '../lib/quest';
+  import { stepsHidden, noteHidden } from '../lib/spoilers.svelte';
   import type { Note } from '../lib/types';
   import Markdown from './Markdown.svelte';
   import MapLink from './MapLink.svelte';
   import { sfx } from '../lib/sound.svelte';
 
-  let { note, showOriginal = false }: { note: Note; showOriginal?: boolean } = $props();
+  let { note, showOriginal = false, step = null }: { note: Note; showOriginal?: boolean; step?: number | null } = $props();
+  let root: HTMLElement;
 
   const quest = $derived(displayQuest(note.body, showOriginal ? note.body : lt(note, 'body')));
+  // steps whose place isn't explored on my map yet: blurred (see spoilers.svelte.ts)
+  const hidden = $derived(stepsHidden(note, quest.steps));
+  const introHidden = $derived(noteHidden(note));
   const done = $derived(quest.steps.filter((s) => s.done).length);
   const pct = $derived(quest.steps.length ? Math.round((done / quest.steps.length) * 100) : 0);
   const current = $derived(quest.steps.findIndex((s) => !s.done));
@@ -33,12 +37,13 @@
 
   function jump(i: number) {
     if (closed.has(i)) toggle(i);
-    document.getElementById(`step-${i + 1}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // looked up inside this quest: the page and a peek window may both show one
+    root?.parentElement?.querySelector(`[data-step="${i + 1}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   // #/notes/<id>?step=3 (from the map) → scroll to that step
   $effect(() => {
-    const n = Number(route.query.get('step'));
+    const n = Number(step);
     if (n >= 1 && n <= untrack(() => quest.steps.length)) setTimeout(() => jump(n - 1), 50);
   });
 
@@ -59,14 +64,14 @@
   }
 </script>
 
-<div class="qhead">
+<div class="qhead" bind:this={root}>
   <div class="row">
     <div class="bar" title={`${pct}%`}><div class="fill" style={`width:${pct}%`}></div></div>
     <span class="muted small nowrap">{t('quest.progress', { done, total: quest.steps.length })}</span>
   </div>
   <div class="row nav">
     {#each quest.steps as s, i}
-      <button class="dot" class:done={s.done} class:cur={i === current} title={s.title} onclick={() => jump(i)}>{s.done ? '✓' : i + 1}</button>
+      <button class="dot" class:done={s.done} class:cur={i === current} class:hid={hidden[i]} title={hidden[i] ? '🙈 ' + t('spoil.step') : s.title} onclick={() => jump(i)}>{s.done ? '✓' : i + 1}</button>
     {/each}
     <span class="spacer"></span>
     {#if located}<a class="btn small" href={`#/map?quest=${note.id}`}>🗺️ {t('quest.showRoute')}</a>{/if}
@@ -76,18 +81,23 @@
   </div>
 </div>
 
-{#if quest.intro}<div class="intro"><Markdown source={quest.intro} /></div>{/if}
+{#if quest.intro}<div class="intro" class:blurred={introHidden} aria-hidden={introHidden}><Markdown source={quest.intro} /></div>{/if}
 
 <ol class="timeline">
   {#each quest.steps as s, i}
-    <li id={`step-${i + 1}`} class="step" class:done={s.done} class:cur={i === current}>
+    <li id={`step-${i + 1}`} data-step={i + 1} class="step" class:done={s.done} class:cur={i === current}>
       <div class="rail"><span class="num">{s.done ? '✓' : i + 1}</span></div>
       <div class="content">
         <div class="shead">
           <button class="ghost stitle" onclick={() => toggle(i)} aria-expanded={!closed.has(i)}>
             <span class="caret">{closed.has(i) ? '▸' : '▾'}</span>
             <span class="kicker">{t('quest.step', { n: i + 1 })}</span>
-            <span class="ttl">{s.title}</span>
+            {#if hidden[i]}
+              <span class="hidmark" title={t('spoil.step')}>🙈</span>
+              <span class="ttl blurred" aria-hidden="true">{s.title}</span>
+            {:else}
+              <span class="ttl">{s.title}</span>
+            {/if}
           </button>
           {#if i === current}<span class="badge curb">{t('quest.current')}</span>{/if}
           {#if isAdmin()}
@@ -98,11 +108,12 @@
         </div>
         {#if s.locs.length}
           <div class="row locs">
-            {#each s.locs as l}<MapLink x={l.x} y={l.y} label={l.label} />{/each}
+            <!-- an undiscovered step still shows where it is, not what is said about it -->
+            {#each s.locs as l}<MapLink x={l.x} y={l.y} label={hidden[i] ? '' : l.label} />{/each}
           </div>
         {/if}
         {#if !closed.has(i) && s.body}
-          <div class="body"><Markdown source={s.body} /></div>
+          <div class="body" class:blurred={hidden[i]} aria-hidden={hidden[i]}><Markdown source={s.body} /></div>
         {/if}
       </div>
     </li>
@@ -125,6 +136,9 @@
   }
   .dot.done { background: rgba(159, 210, 122, 0.25); border-color: #9fd27a; color: var(--q-done, #cdeab8); }
   .dot.cur { background: var(--gold); color: var(--ink); border-color: var(--gold-bright); }
+  .dot.hid { border-style: dashed; opacity: 0.7; }
+  .blurred { filter: blur(6px); user-select: none; pointer-events: none; }
+  .hidmark { flex: none; }
   .intro { margin: 0.4rem 0 1rem; padding: 0.4rem 0.9rem; border-left: 3px solid var(--gold-dim); background: rgba(212, 175, 85, 0.05); }
 
   .timeline { list-style: none; margin: 0.6rem 0 0; padding: 0; }
