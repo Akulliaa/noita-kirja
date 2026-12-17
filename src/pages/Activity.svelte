@@ -6,7 +6,7 @@
   import { lt } from '../lib/loc';
   import { KIND_ICON } from '../lib/noteMeta';
   import { excerpt } from '../lib/markdown';
-  import { startSpoilers, runeHidden } from '../lib/spoilers.svelte';
+  import { startSpoilers, runeHidden, pinHidden } from '../lib/spoilers.svelte';
 
   notes.start(); books.start(); glyphs.start(); pins.start(); startSpoilers();
 
@@ -35,7 +35,7 @@
     for (const g of glyphs.state.items)
       out.push({ at: g.created_at, who: g.created_by, kind: 'glyph', icon: '🔣', verb: 'act.addedGlyph', label: runeHidden(g) ? `🙈 ${t('spoil.step')}` : excerpt(lt(g, 'meaning'), 60) || g.symbol || '?', href: `#/rosetta?g=${g.id}` });
     for (const p of pins.state.items)
-      out.push({ at: p.created_at, who: p.created_by, kind: 'pin', icon: p.icon, verb: 'act.addedPin', label: lt(p, 'title'), href: `#/map?x=${Math.round(p.x)}&y=${Math.round(p.y)}` });
+      out.push({ at: p.created_at, who: p.created_by, kind: 'pin', icon: p.icon, verb: 'act.addedPin', label: pinHidden(p) ? `🙈 ${t('spoil.step')}` : lt(p, 'title'), href: `#/map?x=${Math.round(p.x)}&y=${Math.round(p.y)}` });
     return out
       .filter((e) => (kind === 'all' || e.kind === kind) && (!who || e.who === who))
       .sort((a, b) => b.at.localeCompare(a.at));

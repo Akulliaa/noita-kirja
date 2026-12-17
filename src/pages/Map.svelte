@@ -21,7 +21,8 @@
   import { runs, runGrids, startRuns } from '../lib/runs.svelte';
   import { reads, readOf } from '../lib/reads.svelte';
   import { countInMap, MAP_CELLS } from '../lib/mapMask';
-  import { runeHidden, stepsHidden } from '../lib/spoilers.svelte';
+  import { runeHidden, stepsHidden, bookHidden, pinHidden, clearArea, hiding } from '../lib/spoilers.svelte';
+  import { setLibraryPrefs } from '../lib/prefs.svelte';
 
   // As a tab the map follows the URL (#/map?…); in a peek window it gets its own query.
   let { query = null, onquery = null }: { query?: string | null; onquery?: ((q: string) => void) | null } = $props();
@@ -51,17 +52,22 @@
   // #/map?quest=<id>: show that quest's route (even if the layer is off) and frame it.
   const questId = $derived(Q.get('quest'));
   const questSteps = $derived.by(() => {
-    const out: { note: string; title: string; places: ReturnType<typeof questPlaces>; hidden: boolean[] }[] = [];
+    const out: { note: string; title: string; places: ReturnType<typeof questPlaces> }[] = [];
     for (const n of notes.state.items) {
       if (n.kind !== 'quest' || !(showQuests || n.id === questId)) continue;
       const q = displayQuest(n.body, lt(n, 'body'));
-      const places = questPlaces(q);
-      // steps whose place I haven't explored: the marker stays, its text doesn't
-      if (places.length) out.push({ note: n.id, title: lt(n, 'title'), places, hidden: stepsHidden(n, q.steps) });
+      // steps whose place my map doesn't cover yet aren't drawn (nor fitted)
+      const hidden = stepsHidden(n, q.steps);
+      const places = questPlaces(q).filter((p) => !hidden[p.step]);
+      if (places.length) out.push({ note: n.id, title: lt(n, 'title'), places });
     }
     return out;
   });
   const focusedQuest = $derived(questId ? notes.get(questId) : undefined);
+  // the focused quest has places, but none discovered on my map yet
+  const focusHidden = $derived(!!focusedQuest && !questSteps.some((q) => q.note === focusedQuest.id)
+    && questPlaces(displayQuest(focusedQuest.body, focusedQuest.body)).length > 0);
+  const visiblePins = $derived(pins.state.items.filter((p) => !pinHidden(p)));
   function togglePlayer(id: string) {
     const h = new Set(prefs.value.map.hidden);
     if (h.has(id)) h.delete(id); else h.add(id);
@@ -244,6 +250,9 @@
     if (!engine) return;
     engine.dim = only ? unionOf(vis) : new Map();
     engine.dimVersion++;
+    // what the others explored and I didn't stays blurred (my own map: nothing to blur)
+    engine.clear = singleId && singleId === auth.profile?.id ? null : clearArea();
+    engine.clearVersion++;
     engine.draw();
   });
   $effect(() => { if (engine) { engine.dimAlpha = pastAlpha; engine.draw(); } });
@@ -255,12 +264,13 @@
   const trailPts = new Map<string, { x: number; y: number }[]>(); // not reactive on purpose
   $effect(() => {
     const list: Marker[] = [];
-    if (showPins) for (const p of pins.state.items) list.push({ id: p.id, x: p.x, y: p.y, icon: p.icon, title: lt(p, 'title'), kind: 'pin' });
+    // points the others put where my map doesn't reach yet aren't drawn (see spoilers.svelte.ts)
+    if (showPins) for (const p of visiblePins) list.push({ id: p.id, x: p.x, y: p.y, icon: p.icon, title: lt(p, 'title'), kind: 'pin' });
     if (showRunes) {
       const stoneId = [...glyphs.state.items].sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at))[0]?.id;
       for (const g of glyphs.state.items)
-        if (g.id !== stoneId && g.loc_x !== null && g.loc_y !== null)
-          list.push({ id: g.id, x: g.loc_x, y: g.loc_y, icon: '🔣', title: runeHidden(g) ? '🙈' : excerpt(lt(g, 'meaning'), 28) || '?', kind: 'rune' });
+        if (g.id !== stoneId && g.loc_x !== null && g.loc_y !== null && !runeHidden(g))
+          list.push({ id: g.id, x: g.loc_x, y: g.loc_y, icon: '🔣', title: excerpt(lt(g, 'meaning'), 28) || '?', kind: 'rune' });
     }
     const routes: { color: string; points: { x: number; y: number }[] }[] = [];
     for (const q of questSteps) {
@@ -268,14 +278,14 @@
       routes.push({ color: dim ? 'rgba(226,180,80,0.35)' : '#e2b450', points: q.places });
       for (const p of q.places) list.push({
         id: `quest:${q.note}:${p.step}`, x: p.x, y: p.y, icon: String(p.step + 1), kind: 'quest',
-        title: q.hidden[p.step] ? '🙈' : excerpt(p.label || p.title, 28), color: p.done ? '#9fd27a' : dim ? '#8f7232' : '#e2b450',
+        title: excerpt(p.label || p.title, 28), color: p.done ? '#9fd27a' : dim ? '#8f7232' : '#e2b450',
       });
     }
     if (engine) engine.routes = routes;
     // books already read (by the shown player, or by me on the global map) are faded
     const reader = singleId ?? auth.profile?.id;
     if (showBooks) for (const b of books.state.items)
-      if (b.loc_x !== null && b.loc_y !== null)
+      if (b.loc_x !== null && b.loc_y !== null && !bookHidden(b))
         list.push({ id: b.id, x: b.loc_x, y: b.loc_y, icon: '📖', title: lt(b, 'title'), kind: 'book', dim: !!readOf(reader, b.id) });
     // live players (in the shown set, signal < 2 min)
     positions.now;
@@ -357,7 +367,7 @@
     {/if}
 
     <div class="block">
-      <label class="check"><input type="checkbox" checked={showPins} onchange={(e) => setMapPrefs({ showPins: e.currentTarget.checked })} /> 📍 {t('map.pins')} ({pins.state.items.length})</label>
+      <label class="check"><input type="checkbox" checked={showPins} onchange={(e) => setMapPrefs({ showPins: e.currentTarget.checked })} /> 📍 {t('map.pins')} ({visiblePins.length})</label>
       <label class="check"><input type="checkbox" checked={showBooks} onchange={(e) => setMapPrefs({ showBooks: e.currentTarget.checked })} /> 📖 {t('nav.library')}</label>
       <label class="check"><input type="checkbox" checked={showRunes} onchange={(e) => setMapPrefs({ showRunes: e.currentTarget.checked })} /> 🔣 {t('map.runes')}</label>
       <label class="check"><input type="checkbox" checked={showQuests} onchange={(e) => setMapPrefs({ showQuests: e.currentTarget.checked })} /> 🎯 {t('quest.layer')}</label>
@@ -366,10 +376,13 @@
           <a href={`#/notes/${focusedQuest.id}`}>🎯 {lt(focusedQuest, 'title')}</a>
           <button class="small ghost" title={t('quest.showAll')} onclick={() => nav(singleId ? `player=${singleId}` : '')}>✕</button>
         </div>
+        {#if focusHidden}<p class="muted small qhidden">🙈 {t('map.questHidden')}</p>{/if}
       {/if}
       {#if auth.profile && positions.items[auth.profile.id]}
         <label class="check"><input type="checkbox" bind:checked={follow} /> 🎯 {t('map.follow')}</label>
       {/if}
+      <label class="check" title={t('spoil.help')}><input type="checkbox" checked={hiding()}
+        onchange={(e) => setLibraryPrefs({ blurUnread: e.currentTarget.checked })} /> 🙈 {t('read.blurOption')}</label>
     </div>
 
     <div class="block">
@@ -460,7 +473,7 @@
       {#if popup.m.kind === 'rune'}
         {@const g = glyphs.get(popup.m.id)}
         {#if g?.image_path}<div class="runepic"><StorageImage path={g.image_path} pixel alt="" /></div>{/if}
-        <strong class="runetr">🔣 {g && runeHidden(g) ? '🙈 ' + t('spoil.step') : excerpt(lt(g, 'meaning'), 140) || '?'}</strong>
+        <strong class="runetr">🔣 {excerpt(lt(g, 'meaning'), 140) || '?'}</strong>
         <div class="row">
           <a class="btn small" href={`#/rosetta?g=${popup.m.id}`}>{t('map.openRune')}</a>
           {#if isAdmin()}<button class="small" onclick={() => { placeRuneId = popup!.m.id; placeBookId = null; tool = 'place'; popup = null; }}>↔ {t('map.move')}</button>{/if}
@@ -468,12 +481,10 @@
       {:else if popup.m.kind === 'quest'}
         {@const [, qid, qstep] = popup.m.id.split(':')}
         {@const qn = notes.get(qid)}
-        {@const qsteps = qn ? displayQuest(qn.body, lt(qn, 'body')).steps : []}
-        {@const qs = qsteps[Number(qstep)]}
-        {@const qhid = qn ? !!stepsHidden(qn, qsteps)[Number(qstep)] : false}
+        {@const qs = qn ? displayQuest(qn.body, lt(qn, 'body')).steps[Number(qstep)] : undefined}
         <span class="muted small">🎯 {lt(qn, 'title')}</span>
-        <strong>{t('quest.step', { n: Number(qstep) + 1 })} — {qhid ? '🙈 ' + t('spoil.step') : qs?.title ?? ''}</strong>
-        {#if !qhid && popup.m.title && popup.m.title !== qs?.title}<span class="small">📍 {popup.m.title}</span>{/if}
+        <strong>{t('quest.step', { n: Number(qstep) + 1 })} — {qs?.title ?? ''}</strong>
+        {#if popup.m.title && popup.m.title !== qs?.title}<span class="small">📍 {popup.m.title}</span>{/if}
         <div class="row">
           <a class="btn small" href={`#/notes/${qid}?step=${Number(qstep) + 1}`}>{t('quest.openStep')}</a>
           {#if questId !== qid}<a class="btn small" href={`#/map?quest=${qid}`}>🗺️ {t('quest.showRoute')}</a>{/if}
@@ -566,6 +577,7 @@
   .popup { position: absolute; transform: translate(-50%, calc(-100% - 30px)); padding: 0.6rem 0.8rem; display: grid; gap: 0.4rem; min-width: 180px; z-index: 5; }
   .qfocus { display: flex; align-items: center; gap: 0.3rem; margin-top: 0.3rem; padding: 0.2rem 0.4rem; border: 1px solid var(--gold-dim); border-radius: 2px; }
   .qfocus a { flex: 1; font-size: 0.9rem; }
+  .qhidden { margin: 0.3rem 0 0; }
   .runepic { display: grid; place-items: center; background: #07050b; padding: 0.4rem; }
   .runepic :global(img) { max-width: 240px; max-height: 120px; image-rendering: pixelated; }
   .runetr { max-width: 260px; font-weight: 500; }

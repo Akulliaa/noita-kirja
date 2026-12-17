@@ -1,4 +1,5 @@
 // Canvas map: noitamap Deep Zoom tiles + black fog + player outlines + markers.
+// Optionally (`clear`) only the viewer's own explored area is sharp; what others revealed is blurred.
 // All positions are Noita world coordinates (y grows downward).
 import { CELL, CHUNK, CHUNK_PX, type FogGrid } from './fog';
 
@@ -57,6 +58,9 @@ export interface EngineEvents {
 }
 
 const MIN_SCALE = 0.004, MAX_SCALE = 6;
+// Areas shown but not explored by me use a tile level this many steps coarser than full
+// resolution (1 pixel = 128 world px), stretched: blurred at any zoom, details never downloaded.
+const BLUR_LEVELS = 7;
 
 export class MapEngine {
   private ctx: CanvasRenderingContext2D;
@@ -64,10 +68,15 @@ export class MapEngine {
   private fctx = this.fogCanvas.getContext('2d')!;
   private dimCanvas = document.createElement('canvas'); // black where never explored (dimmed mode)
   private dctx = this.dimCanvas.getContext('2d')!;
+  private sharpCanvas = document.createElement('canvas'); // detailed tiles, kept only where `clear`
+  private sctx = this.sharpCanvas.getContext('2d')!;
+  private maskCanvas = document.createElement('canvas');  // opaque on the `clear` cells
+  private mctx = this.maskCanvas.getContext('2d')!;
   private parts: Part[] = [];
   private tiles = new Map<string, { img: HTMLImageElement; ok: boolean; used: number }>();
   private chunkCanvases = new Map<string, { ver: number; c: HTMLCanvasElement }>();
   private dimCanvases = new Map<string, { ver: number; c: HTMLCanvasElement }>();
+  private clearCanvases = new Map<string, { ver: number; c: HTMLCanvasElement }>();
   private dpr = 1;
   private w = 0; private h = 0;
   private frame = 0;
@@ -81,6 +90,10 @@ export class MapEngine {
   dim: FogGrid = new Map();
   dimVersion = 0;
   dimAlpha = 0.15; // 0 = not shown at all
+  /** Where the map is sharp (the viewer's own explored area); the rest of what is shown is blurred.
+   *  null = sharp everywhere. */
+  clear: FogGrid | null = null;
+  clearVersion = 0;
   outlines: Outline[] = [];
   routes: { color: string; points: { x: number; y: number }[] }[] = []; // dashed lines (quest routes)
   trails: { color: string; points: { x: number; y: number }[] }[] = []; // recent path of live players, oldest first
@@ -240,8 +253,10 @@ export class MapEngine {
     this.w = r.width; this.h = r.height;
     this.canvas.width = Math.max(1, Math.round(r.width * this.dpr));
     this.canvas.height = Math.max(1, Math.round(r.height * this.dpr));
-    this.fogCanvas.width = this.dimCanvas.width = this.canvas.width;
-    this.fogCanvas.height = this.dimCanvas.height = this.canvas.height;
+    for (const c of [this.fogCanvas, this.dimCanvas, this.sharpCanvas, this.maskCanvas]) {
+      c.width = this.canvas.width;
+      c.height = this.canvas.height;
+    }
     this.draw();
   }
 
@@ -272,8 +287,8 @@ export class MapEngine {
     return t;
   }
 
-  private drawLevel(part: Part, level: number, request: boolean) {
-    const ctx = this.ctx;
+  /** Draw one level of a part on `ctx`; `sharp`: only where the viewer explored (see `clear`). */
+  private drawLevel(ctx: CanvasRenderingContext2D, part: Part, level: number, request: boolean, sharp: boolean) {
     const s = 2 ** (part.maxLevel - level); // world px per level px
     const lw = Math.ceil(part.w / s), lh = Math.ceil(part.h / s);
     const tl = this.toWorld(0, 0), br = this.toWorld(this.w, this.h);
@@ -285,6 +300,7 @@ export class MapEngine {
       for (let col = Math.floor(lx0 / T); col <= Math.floor((lx1 - 1) / T); col++) {
         const wx = part.x + col * T * s, wy = part.y + row * T * s;
         if (!this.revealedNear(wx, wy, wx + T * s, wy + T * s)) continue; // never fetch hidden areas
+        if (sharp && this.clear && !hasChunkIn(this.clear, wx, wy, wx + T * s, wy + T * s)) continue; // nor details of others' areas
         const url = `${part.files}${level}/${col}_${row}.${part.format}`;
         const t = request ? this.tile(url) : this.tiles.get(url);
         if (!t?.ok) continue;
@@ -293,6 +309,22 @@ export class MapEngine {
         const p = this.toScreen(wx - ox * s, wy - oy * s);
         ctx.drawImage(t.img, p.x, p.y, t.img.naturalWidth * s * this.scale, t.img.naturalHeight * s * this.scale);
       }
+    }
+  }
+
+  private levelFor(part: Part) {
+    const ideal = part.maxLevel - Math.log2(1 / this.scale);
+    return Math.max(0, Math.min(part.maxLevel, Math.ceil(ideal)));
+  }
+
+  /** Tiles at the zoom's level (coarser levels first as placeholders, then the right one). */
+  private drawTiles(ctx: CanvasRenderingContext2D, sharp: boolean) {
+    ctx.imageSmoothingEnabled = this.scale < 1;
+    for (const part of this.parts) {
+      const level = this.levelFor(part);
+      for (let l = Math.max(0, level - 4); l < level; l++) this.drawLevel(ctx, part, l, false, sharp);
+      if (level - 3 >= 0) this.drawLevel(ctx, part, level - 3, true, sharp);
+      this.drawLevel(ctx, part, level, true, sharp);
     }
   }
 
@@ -335,16 +367,32 @@ export class MapEngine {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, this.w, this.h);
 
-    // 1) map tiles (coarse level first as a placeholder, then the right level)
-    if (this.showTiles) {
-      ctx.imageSmoothingEnabled = this.scale < 1;
-      for (const part of this.parts) {
-        const ideal = part.maxLevel - Math.log2(1 / this.scale);
-        const level = Math.max(0, Math.min(part.maxLevel, Math.ceil(ideal)));
-        for (let l = Math.max(0, level - 4); l < level; l++) this.drawLevel(part, l, false);
-        if (level - 3 >= 0) this.drawLevel(part, level - 3, true);
-        this.drawLevel(part, level, true);
-      }
+    // 1) map tiles
+    if (this.showTiles && this.clear) {
+      // what others explored and I didn't: a very coarse level stretched = blurred
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      for (const part of this.parts) this.drawLevel(ctx, part, Math.max(0, Math.min(this.levelFor(part), part.maxLevel - BLUR_LEVELS)), true, false);
+      // my explored area: detailed tiles on their own layer, kept only on my cells, laid over it
+      const s = this.sctx, m = this.mctx;
+      s.setTransform(dpr, 0, 0, dpr, 0, 0);
+      s.globalCompositeOperation = 'source-over';
+      s.clearRect(0, 0, this.w, this.h);
+      this.drawTiles(s, true);
+      m.setTransform(dpr, 0, 0, dpr, 0, 0);
+      m.globalCompositeOperation = 'source-over';
+      m.clearRect(0, 0, this.w, this.h);
+      m.imageSmoothingEnabled = false;
+      this.punch(m, this.clear, this.clearCanvases, this.clearVersion);
+      s.setTransform(1, 0, 0, 1, 0, 0);
+      s.globalCompositeOperation = 'destination-in';
+      s.drawImage(this.maskCanvas, 0, 0);
+      s.globalCompositeOperation = 'source-over';
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this.sharpCanvas, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    } else if (this.showTiles) {
+      this.drawTiles(ctx, false);
     } else {
       ctx.fillStyle = '#3a2a1d';
       ctx.fillRect(0, 0, this.w, this.h);

@@ -15,7 +15,9 @@ and a fog-of-war map that each player reveals by exploring (automatically, with 
 - Library of books with a location on the map; Rosetta Stone of glyphs with confidence levels.
 - No spoilers from the others' discoveries: the text of notes, quest steps, books and runic texts
   stays blurred until the player's own map covers their place (titles stay readable, alchemy is
-  never hidden; a personal option and a "show anyway" button).
+  never hidden; a personal option and a "show anyway" button). On the map, what the others explored
+  and the player didn't is blurred (its detailed tiles aren't even downloaded), and the others' pins,
+  books, runic texts and quest steps only appear once the player's map covers their spot.
 - A map spot, quest route, book, note or runic text opened from another tab shows in a window
   above the current page (stackable, "open in its tab" for the full page).
 - Map on noitamap tiles with black fog, per-player maps, global map with a colored outline per player,

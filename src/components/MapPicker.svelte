@@ -5,6 +5,7 @@
   import { fog, grids, startFog, unionOf, boundsOf } from '../lib/fogStore.svelte';
   import { CELL } from '../lib/fog';
   import { t } from '../lib/i18n.svelte';
+  import { clearArea } from '../lib/spoilers.svelte';
 
   let { x = null, y = null, others = [], title = '', onpick, onclose }: {
     x?: number | null; y?: number | null;
@@ -50,6 +51,8 @@
     if (!engine) return;
     engine.union = unionOf([...grids.keys()]);
     engine.unionVersion++;
+    engine.clear = clearArea(); // what only the others explored stays blurred
+    engine.clearVersion++;
     engine.draw();
     if (!fitted && fog.loaded && x === null && !others.length) {
       fitted = true;

@@ -9,17 +9,19 @@
 //          included), pins linked to the note, linked books (a linked book I know counts);
 //          no place at all = shown
 //  - quest step: its own places; a step without a place follows the previous located step
+//  - the map: what others explored and I didn't is blurred; their pins, books, runic texts and
+//    quest steps aren't drawn until my map covers their spot
 //
 // One personal switch (prefs.library.blurUnread, on by default) and a "show anyway" button.
 import { SvelteSet } from 'svelte/reactivity';
 import { auth } from './auth.svelte';
 import { prefs } from './prefs.svelte';
 import { fog, grids, startFog } from './fogStore.svelte';
-import { CELL, getCell } from './fog';
+import { CELL, getCell, type FogGrid } from './fog';
 import { reads, myRead } from './reads.svelte';
 import { books, pins } from './stores';
 import { displayQuest, type QuestStep } from './quest';
-import type { Book, Glyph, Note } from './types';
+import type { Book, Glyph, Note, Pin } from './types';
 
 export interface Place { x: number; y: number }
 
@@ -42,6 +44,23 @@ export function beenAt(p: Place): boolean {
 }
 /** Any of these places explored? (false while my map is still loading) */
 const anyBeen = (places: Place[]) => fog.loaded && places.some(beenAt);
+
+/** The area of the map I may see sharp (my explored map), or null when nothing is blurred. */
+export function clearArea(): FogGrid | null {
+  if (!hiding()) return null;
+  void fog.version;
+  const id = me();
+  return (id && grids.get(id)) || new Map();
+}
+
+// ---------------- Points on the map ----------------
+
+/** A point someone else put on the map (pin…): hidden until my map covers its spot. */
+export function pointHidden(createdBy: string | null, x: number, y: number): boolean {
+  if (!hiding() || (createdBy && createdBy === me())) return false;
+  return !anyBeen([{ x, y }]);
+}
+export const pinHidden = (p: Pin) => pointHidden(p.created_by, p.x, p.y);
 
 // ---------------- Books ----------------
 
