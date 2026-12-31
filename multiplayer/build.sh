@@ -21,7 +21,8 @@ version=$(sed -n 's/^return "\(.*\)"$/\1/p' "$work/mod/files/version.lua")
 
 mkdir -p "$(dirname "$out")"
 "${MAKENSIS:-makensis}" -V2 -WX -INPUTCHARSET UTF8 \
-  "-DVERSION=$version" "-DBUILD=$build" "-DOUT=$out" \
+  "-DVERSION=$version" "-DNUMBERS=$(grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' <<< "$version")" \
+  "-DBUILD=$build" "-DOUT=$out" \
   "-DMOD=$work/mod" "-DLAUNCHER=$work/launcher" "-DLICENSES=$source" \
   "-DICON=$source/noita_proxy/assets/icon.ico" \
   "-DSIZE_KB=$(du -sk "$work" | cut -f1)" \

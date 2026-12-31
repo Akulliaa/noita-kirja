@@ -26,7 +26,7 @@ AllowSkipFiles off
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMBERS}.0"
 VIAddVersionKey /LANG=0 "ProductName" "${NAME}"
 VIAddVersionKey /LANG=0 "ProductVersion" "${VERSION} (${BUILD})"
 VIAddVersionKey /LANG=0 "FileVersion" "${VERSION} (${BUILD})"
@@ -516,7 +516,7 @@ Function ReplaceMod
   File /r "${MOD}/*"
   ClearErrors
   FileOpen $0 "$ModDir\${MARKER}" w
-  FileWrite $0 "${BUILD}"
+  FileWrite $0 "${VERSION} (${BUILD})"
   FileClose $0
   ${If} ${Errors}
     Abort
@@ -620,7 +620,7 @@ Section
     Call ReplaceMod
   ${EndIf}
   Call InstalledBuild
-  ${If} $0 != "${BUILD}"
+  ${If} $0 != "${VERSION} (${BUILD})"
     MessageBox MB_OK|MB_ICONSTOP "$(T_NOT_COPIED)" /SD IDOK
     Abort
   ${EndIf}
