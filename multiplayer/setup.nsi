@@ -1,6 +1,7 @@
 ; Setup for "Noita Multiplayer": puts the launcher in the user's own programs folder and the
 ; multiplayer mod into the Noita folder. Built by build.sh, which passes the values in ${...}.
 ;
+; The launcher updates itself with /UPDATE /D=<its folder>: no first and last window, and it opens again.
 ; Options for tests: /S (no windows), /NOITA=<folder with noita.exe>, /D=<launcher folder> (last one)
 
 Unicode true
@@ -44,6 +45,7 @@ Var NoitaDir     ; folder with noita.exe
 Var ModDir       ; $NoitaDir\mods\quant.ew
 Var KnownFolder  ; 1: the launcher already uses this Noita folder
 Var ModOnly      ; 1: started with administrator rights, only to copy the mod
+Var Updating     ; 1: started by the launcher, which closes itself now
 Var OldModKept   ; 1: the previous mod still waits in quant.ew-old
 Var FinishText
 Var FolderField
@@ -57,6 +59,7 @@ Var FolderButton
 
 !define MUI_WELCOMEPAGE_TITLE "${NAME}"
 !define MUI_WELCOMEPAGE_TEXT "$(T_INTRO)"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE StartPagePre
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW StartPageShow
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE StartPageLeave
 !insertmacro MUI_PAGE_WELCOME
@@ -103,8 +106,8 @@ LangString T_START ${LANG_ENGLISH} "To play together, always open the new icon �
 LangString T_START ${LANG_FRENCH} "Pour jouer ensemble, ouvre toujours la nouvelle icône « ${NAME} » sur ton bureau."
 LangString T_FIRST ${LANG_ENGLISH} "First start Noita once on its own, open “Mods” in its menu and close it again. Then open the new icon “${NAME}” on your desktop."
 LangString T_FIRST ${LANG_FRENCH} "Lance d'abord Noita une fois tout seul, ouvre « Mods » dans son menu, puis ferme-le. Ouvre ensuite la nouvelle icône « ${NAME} » sur ton bureau."
-LangString T_SAME ${LANG_ENGLISH} "Everybody you play with needs this same version. If the launcher shows a red button “Update available”, don't click it: it would replace this version."
-LangString T_SAME ${LANG_FRENCH} "Tous les joueurs doivent avoir cette même version. Si le lanceur affiche un bouton rouge « Mise à jour disponible », ne clique pas dessus : il remplacerait cette version."
+LangString T_SAME ${LANG_ENGLISH} "Everybody you play with needs this same version. When the launcher shows a red button “Update available”, finish your shared run first. Then everybody clicks it."
+LangString T_SAME ${LANG_FRENCH} "Tous les joueurs doivent avoir cette même version. Quand le lanceur affiche un bouton rouge « Mise à jour disponible », finissez d'abord votre partie commune. Ensuite, tout le monde clique dessus."
 LangString T_RUN ${LANG_ENGLISH} "Open the launcher now"
 LangString T_RUN ${LANG_FRENCH} "Ouvrir le lanceur maintenant"
 LangString T_WINDOWS ${LANG_ENGLISH} "This needs Windows 10 or 11 (64-bit)."
@@ -119,10 +122,10 @@ LangString T_IN_USE ${LANG_ENGLISH} "The old version of the mod is still in use.
 LangString T_IN_USE ${LANG_FRENCH} "L'ancienne version du mod est encore utilisée. Ferme Noita et toutes les fenêtres qui montrent le dossier de Noita, puis clique sur « Réessayer »."
 LangString T_ADMIN ${LANG_ENGLISH} "Windows protects your Noita folder. In the next window, please click “Yes”, so that the mod can be copied there."
 LangString T_ADMIN ${LANG_FRENCH} "Windows protège ton dossier Noita. Dans la prochaine fenêtre, clique sur « Oui » pour que le mod puisse y être copié."
-LangString T_NOT_COPIED ${LANG_ENGLISH} "The mod couldn't be copied into the Noita folder:$\r$\n$ModDir$\r$\n$\r$\nNothing was changed. Please close Noita and run this setup again."
-LangString T_NOT_COPIED ${LANG_FRENCH} "Le mod n'a pas pu être copié dans le dossier de Noita :$\r$\n$ModDir$\r$\n$\r$\nRien n'a été modifié. Ferme Noita et relance cette installation."
-LangString T_MISSING ${LANG_ENGLISH} "These files disappeared right after they were copied:$\r$\n$0$\r$\nUsually it's the antivirus. In Windows Security, open “Virus & threat protection” > “Protection history”, allow them, then run this setup again."
-LangString T_MISSING ${LANG_FRENCH} "Ces fichiers ont disparu juste après la copie :$\r$\n$0$\r$\nEn général, c'est l'antivirus. Dans Sécurité Windows, ouvre « Protection contre les virus et menaces » > « Historique de protection », autorise-les, puis relance cette installation."
+LangString T_NOT_COPIED ${LANG_ENGLISH} "The mod couldn't be copied into the Noita folder:$\r$\n$ModDir$\r$\n$\r$\nNothing was changed. Please close Noita and try again."
+LangString T_NOT_COPIED ${LANG_FRENCH} "Le mod n'a pas pu être copié dans le dossier de Noita :$\r$\n$ModDir$\r$\n$\r$\nRien n'a été modifié. Ferme Noita et réessaie."
+LangString T_MISSING ${LANG_ENGLISH} "These files disappeared right after they were copied:$\r$\n$0$\r$\nUsually it's the antivirus. In Windows Security, open “Virus & threat protection” > “Protection history”, allow them, then install again."
+LangString T_MISSING ${LANG_FRENCH} "Ces fichiers ont disparu juste après la copie :$\r$\n$0$\r$\nEn général, c'est l'antivirus. Dans Sécurité Windows, ouvre « Protection contre les virus et menaces » > « Historique de protection », autorise-les, puis recommence l'installation."
 LangString T_VC ${LANG_ENGLISH} "One more thing: this PC doesn't have “Visual C++ (x86)” from Microsoft. The multiplayer mod needs it.$\r$\n$\r$\nClick “OK” to download it from Microsoft in your browser. Then open the downloaded file and click “Install”."
 LangString T_VC ${LANG_FRENCH} "Encore une chose : il manque « Visual C++ (x86) » de Microsoft sur ce PC. Le mod multijoueur en a besoin.$\r$\n$\r$\nClique sur « OK » pour le télécharger chez Microsoft dans ton navigateur. Ouvre ensuite le fichier téléchargé et clique sur « Installer »."
 LangString T_REMOVE ${LANG_ENGLISH} "Remove the launcher and the multiplayer mod from this PC."
@@ -407,6 +410,21 @@ Function .onInit
     ${EndIf}
   ${EndIf}
   ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Updating 1
+    ; up to 10 seconds; the launcher also saves its settings now, and FindNoita reads them
+    ${For} $1 1 100
+      Push "noita_proxy.exe"
+      Call IsRunning
+      Pop $2
+      ${If} $2 = 0
+        ${ExitFor}
+      ${EndIf}
+      Sleep 100
+    ${Next}
+  ${EndIf}
+  ClearErrors
   ${GetOptions} $0 "/NOITA=" $NoitaDir
   ${If} ${Errors}
     StrCpy $NoitaDir ""
@@ -422,6 +440,13 @@ FunctionEnd
   System::Free $0
   System::Call 'user32::SetWindowPos(p ${CONTROL}, p 0, i r1, i r2, i r3, i r4, i 0x14)' ; SWP_NOZORDER | SWP_NOACTIVATE
 !macroend
+
+Function StartPagePre
+  ${If} $Updating = 1
+  ${AndIf} $NoitaDir != ""
+    Abort ; nothing to ask
+  ${EndIf}
+FunctionEnd
 
 Function StartPageShow
   ; our own controls below the text, which gets less height for that
@@ -685,6 +710,9 @@ Function NoitaNeverStarted
 FunctionEnd
 
 Function FinishPagePre
+  ${If} $Updating = 1
+    Abort ; the launcher opens instead
+  ${EndIf}
   Call NoitaNeverStarted
   ${If} $0 = 1
     StrCpy $FinishText "$(T_FIRST)$\r$\n$\r$\n$(T_SAME)"
@@ -705,6 +733,12 @@ FunctionEnd
 Function StartLauncher
   SetOutPath "$INSTDIR"
   Exec '"$INSTDIR\noita_proxy.exe"'
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $Updating = 1
+    Call StartLauncher
+  ${EndIf}
 FunctionEnd
 
 ; ---------------------------------------------------------------- uninstall

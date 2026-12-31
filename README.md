@@ -70,12 +70,15 @@ Source in `multiplayer/` (NSIS). It finds Noita (Steam or GOG), replaces an olde
 launcher's language and Noita folder if it was never used, and never touches saves or existing settings.
 Link that opens the page at this part: `#/tracker?multiplayer`.
 
-New build of the mod or the launcher → new setup:
+New build of the mod or the launcher → raise `AI_BUILD` in its `noita_proxy/src/bookkeeping/releases.rs`, build both,
+then make the new setup:
 ```bash
 sudo apt install nsis unzip                          # once
 multiplayer/build.sh ../noita_entangled_worlds       # takes the two zips from its target/ folder
 ```
-This also updates `src/lib/multiplayer.json` (version, date and size shown on the page). Commit both.
+This also writes the version, date and size into `src/lib/multiplayer.json` (shown on the page) and
+`public/downloads/noita-multiplayer.json`. Commit all three. Launchers (from 1.6.8.ai.2 on) read the second file when
+they start: if the version is higher than theirs, a red button downloads the setup and runs it.
 All players need the same build. The setup isn't signed, so browsers and Windows show a warning.
 
 ## Development

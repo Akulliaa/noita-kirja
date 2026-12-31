@@ -11,6 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 source=$(cd "${1:-$here/../../noita_entangled_worlds}" && pwd)
 build=${2:-$(date +%F)}
 out=$here/../public/downloads/noita-multiplayer-setup.exe
+info=$here/../public/downloads/noita-multiplayer.json
 
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
@@ -28,8 +29,11 @@ mkdir -p "$(dirname "$out")"
   "-DSIZE_KB=$(du -sk "$work" | cut -f1)" \
   "$here/setup.nsi"
 
-# shown next to the download button
+if grep -qsF "\"$version\"" "$info"; then
+  echo "The version is still $version, launchers only offer higher ones: raise AI_BUILD in" \
+    "noita_proxy/src/bookkeeping/releases.rs, then build launcher and mod again." >&2
+fi
+# launchers look for updates in the first file, the page shows the second one next to the download button
 printf '{ "version": "%s", "build": "%s", "bytes": %s }\n' "$version" "$build" "$(stat -c %s "$out")" \
-  > "$here/../src/lib/multiplayer.json"
+  | tee "$info" "$here/../src/lib/multiplayer.json"
 echo "$out"
-cat "$here/../src/lib/multiplayer.json"
