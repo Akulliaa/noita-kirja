@@ -6,6 +6,7 @@
   import { positions, startPositions, ageSeconds } from '../lib/positions.svelte';
   import { buildModZip, download, MOD_VERSION } from '../lib/trackerMod';
   import { mods, modStatus, startModVersions, noteDownload } from '../lib/modVersions.svelte';
+  import Multiplayer from '../components/Multiplayer.svelte';
 
   startPositions();
   startModVersions();
@@ -53,6 +54,8 @@
 
 <h1>🎮 {t('nav.tracker')}</h1>
 <p class="muted">{t('trk.intro')}</p>
+<a class="btn small" href="#/tracker?multiplayer"
+  onclick={() => document.getElementById('multiplayer')?.scrollIntoView({ behavior: 'smooth' })}>🧙 {t('mp.jump')}</a>
 
 <section class="card status" class:live={age !== null && age < 120}>
   <h2>📡 {t('trk.status')}</h2>
@@ -120,6 +123,8 @@
     <li>{t('trk.help5')}</li>
   </ul>
 </section>
+
+<Multiplayer />
 
 <style>
   section { margin-top: 1rem; }

@@ -1,0 +1,11 @@
+Noita Multiplayer
+
+This is an unofficial build of "Noita Entangled Worlds" with fixes for playing together.
+It isn't made or supported by the authors of the original, so please don't send them bug
+reports about it.
+
+Original project: https://github.com/IntQuant/noita_entangled_worlds
+Copyright (c) 2024 "IntQuant" and contributors
+Licence: MIT OR Apache-2.0, see the two files in this folder.
+
+Noita is a game by Nolla Games. You need your own copy of it.

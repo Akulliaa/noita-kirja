@@ -23,6 +23,7 @@ and a fog-of-war map that each player reveals by exploring (automatically, with 
 - Map on noitamap tiles with black fog, per-player maps, global map with a colored outline per player,
   pins, book markers, live player dots. Tiles of unexplored areas are never downloaded.
 - Tracker mod for Noita (works with Entangled Worlds) that reveals the map as you play.
+- One-file setup for playing together (launcher + multiplayer mod), next to the tracker mod.
 - French / English interface; everything users write is machine-translated on save (editable).
 - Activity feed, global search, one-click full backup (data + images).
 
@@ -61,6 +62,21 @@ The first account created becomes admin.
 Source in `mod/noita_kirja_tracker/`. Players don't copy it by hand: the **Tracker** page of the site
 builds a zip containing their personal key. Requires Noita's "unsafe mods" (already needed by Entangled Worlds)
 and Windows 10/11 (uses the built-in `curl.exe`, started hidden). Temp files and a log go to `%TEMP%`.
+
+## Multiplayer setup
+The **Tracker** page also offers `public/downloads/noita-multiplayer-setup.exe`: one file that installs the
+launcher and the mod of our own build of [Noita Entangled Worlds](https://github.com/IntQuant/noita_entangled_worlds).
+Source in `multiplayer/` (NSIS). It finds Noita (Steam or GOG), replaces an older version of the mod, writes the
+launcher's language and Noita folder if it was never used, and never touches saves or existing settings.
+Link that opens the page at this part: `#/tracker?multiplayer`.
+
+New build of the mod or the launcher → new setup:
+```bash
+sudo apt install nsis unzip                          # once
+multiplayer/build.sh ../noita_entangled_worlds       # takes the two zips from its target/ folder
+```
+This also updates `src/lib/multiplayer.json` (version, date and size shown on the page). Commit both.
+All players need the same build. The setup isn't signed, so browsers and Windows show a warning.
 
 ## Development
 ```bash

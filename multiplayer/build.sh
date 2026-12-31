@@ -1,0 +1,34 @@
+#!/bin/bash
+# Builds the Windows setup for "Noita Multiplayer" and puts it on the site.
+#
+#   multiplayer/build.sh [folder of noita_entangled_worlds] [build name]
+#
+# Takes target/quant.ew.zip and target/noita_proxy-win.zip from that folder.
+# The build name is what players see and compare; without one it's today's date.
+# Needs NSIS 3 (sudo apt install nsis) and unzip.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source=$(cd "${1:-$here/../../noita_entangled_worlds}" && pwd)
+build=${2:-$(date +%F)}
+out=$here/../public/downloads/noita-multiplayer-setup.exe
+
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+unzip -q "$source/target/quant.ew.zip" -d "$work/mod"
+unzip -q "$source/target/noita_proxy-win.zip" -d "$work/launcher"
+version=$(sed -n 's/^return "\(.*\)"$/\1/p' "$work/mod/files/version.lua")
+[ -n "$version" ] || { echo "no version in files/version.lua" >&2; exit 1; }
+
+mkdir -p "$(dirname "$out")"
+"${MAKENSIS:-makensis}" -V2 -WX -INPUTCHARSET UTF8 \
+  "-DVERSION=$version" "-DBUILD=$build" "-DOUT=$out" \
+  "-DMOD=$work/mod" "-DLAUNCHER=$work/launcher" "-DLICENSES=$source" \
+  "-DICON=$source/noita_proxy/assets/icon.ico" \
+  "-DSIZE_KB=$(du -sk "$work" | cut -f1)" \
+  "$here/setup.nsi"
+
+# shown next to the download button
+printf '{ "version": "%s", "build": "%s", "bytes": %s }\n' "$version" "$build" "$(stat -c %s "$out")" \
+  > "$here/../src/lib/multiplayer.json"
+echo "$out"
+cat "$here/../src/lib/multiplayer.json"
